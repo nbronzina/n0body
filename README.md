@@ -99,7 +99,7 @@ n0body learns across sessions like a musician developing their style:
 
 ### LLM direction (Groq)
 
-Every 2–5 minutes, an LLM (Llama 3.3 70B via Groq) evaluates the session and creates a multi-minute plan: state transitions, energy levels, drum patterns with accents, swing, a looped melody on the sequencer, synth phrases, FX changes, BPM adjustments. The LLM doesn't write code — it plays the instrument through n0body's director interface. While a pattern it wrote is playing, the rest of n0body leaves the sequencer alone.
+Every 2–5 minutes, an LLM (gpt-oss-120b via Groq, with fallbacks when Groq retires a model) evaluates the session and creates a multi-minute plan: state transitions, energy levels, drum patterns with accents, swing, a looped melody on the sequencer, synth phrases, FX changes, BPM adjustments. The LLM doesn't write code — it plays the instrument through n0body's director interface. While a pattern it wrote is playing, the rest of n0body leaves the sequencer alone.
 
 ### Listening
 
