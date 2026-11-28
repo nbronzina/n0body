@@ -45,8 +45,21 @@
         var name = m[1].toUpperCase() + m[2];
         return (FLATS[name] || name) + m[3];
     }
-    function playSynth(note, duration, velocity) {
-        MK1.synth.play(mk1Note(note), duration, velocity);
+    // time (optional): an exact moment on mk-1's audio clock. The key is pressed then, and lights then
+    function playSynth(note, duration, velocity, time) {
+        if (typeof time === 'number') MK1.synth.play(mk1Note(note), duration, velocity === undefined ? 1 : velocity, time);
+        else MK1.synth.play(mk1Note(note), duration, velocity);
+    }
+    // the same note, octaves up or down, inside mk-1's keyboard (C2–C7)
+    function shiftOctave(note, by) {
+        var m = typeof note === 'string' && note.match(/^([A-Ga-g][b#]?)(\d)$/);
+        if (!m || !by) return note;
+        return m[1] + clamp(parseInt(m[2], 10) + by, 2, 6);
+    }
+    var ALL_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    function octaveOf(note) {
+        var m = typeof note === 'string' && note.match(/(\d)$/);
+        return m ? parseInt(m[1], 10) : 4;
     }
 
     // ========== MEMORY (localStorage persistence) ==========
@@ -671,8 +684,6 @@
         if (MK1.utils && MK1.utils.resume) {
             MK1.utils.resume();
         }
-        // Immediate audible feedback — confirms audio is working
-        MK1.drums.hit(1);
         console.log('n0body: audio system initialized and resumed');
 
         console.log('');
@@ -711,7 +722,10 @@
         this._sessionPatterns = [];
         this._llmHoldUntil = 0;
         this._keysRowActive = false;
-        this._habitKeysOn = false;
+        this._clockWaits = 0;
+        this._phraseOn = false;
+        this._phraseFromMind = false;
+        this._phraseLast = [];
         this._phraseShown = 0;
         this._checkpointCounter = 0;
         this._startListening();
@@ -768,7 +782,7 @@
         if (this.director) this.director.pendingDirectives = [];
         this._llmHoldUntil = 0;
         this._clearKeysRow();
-        this._clearHabitKeys();
+        this._phraseOn = false;
 
         this._transitionTo('outro');
 
@@ -800,7 +814,6 @@
         if (this._bpmInterval) { clearInterval(this._bpmInterval); this._bpmInterval = null; }
         if (this._planTimeouts) { this._planTimeouts.forEach(function(id) { clearTimeout(id); }); this._planTimeouts = []; }
         if (this._phraseTimeouts) { this._phraseTimeouts.forEach(function(id) { clearTimeout(id); }); this._phraseTimeouts = []; }
-        if (this._gridTimers) { this._gridTimers.forEach(function(id) { clearTimeout(id); }); this._gridTimers = []; }
         if (this._filterSweepTimer) { clearInterval(this._filterSweepTimer); this._filterSweepTimer = null; }
         if (this._layerTimers) { this._layerTimers.forEach(function(id) { clearTimeout(id); }); this._layerTimers = []; }
 
@@ -1280,13 +1293,9 @@
         var self = this;
         MK1.sequencer.start();
 
-        // Play an opening synth note immediately
-        var openingNote = this._chooseSynthNote();
-        playSynth(openingNote, randomBetween(2, 4));
-        this.stats.synthNotesPlayed++;
-
         // Program groove after sequencer has had time to initialize
         setTimeout(function() {
+            if (!self.isPlaying) return;
             self._applyGroovePreset();
             self._lastSeqTime = Date.now();
             console.log('n0body: groove programmed into running sequencer');
@@ -2102,7 +2111,6 @@
     N0body.prototype._clearKeysRow = function() {
         if (!this._keysRowActive) return;
         this._keysRowActive = false;
-        this._row = [];
         if (typeof MK1 === 'undefined' || !MK1.sequencer.setNote) return;
         for (var step = 1; step <= 16; step++) MK1.sequencer.setNote(step, null);
     };
@@ -2249,14 +2257,23 @@
             var crashTransitions = ['buildup_to_peak', 'breakdown_to_buildup', 'breakdown_to_peak'];
             var transition = this.previousState + '_to_' + newState;
             if (crashTransitions.indexOf(transition) !== -1 && rng() < 0.7) {
-                MK1.drums.hit(7);  // Cymbal crash
+                this._hitInTime(7, 1, [0, 4, 8, 12]);  // Cymbal crash, on a beat
                 console.log('n0body: crash on ' + transition);
             }
         }
 
         var stateConf = this.stateConfig[newState];
-        if (stateConf.sequencer.active) { if (!MK1.sequencer.isPlaying()) MK1.sequencer.start(); }
+        // the outro keeps the sequencer running on an empty pattern: no drums left, but still a beat to land on
+        if (newState === 'outro') {
+            for (var ot = 1; ot <= 8; ot++) {
+                for (var os = 1; os <= 16; os++) MK1.sequencer.setStep(ot, os, false);
+            }
+        }
+        if (stateConf.sequencer.active || newState === 'outro') { if (!MK1.sequencer.isPlaying()) MK1.sequencer.start(); }
         else { if (MK1.sequencer.isPlaying()) MK1.sequencer.stop(); }
+
+        // a new part often comes with another sound
+        if ((newState === 'buildup' || newState === 'peak' || newState === 'breakdown') && rng() < 0.5) this._changeWaveformNow();
 
         // Filter sweep as transition (Chemical Brothers / Jamie xx technique)
         // Instead of jumping FX values, sweep the filter over 8 bars
@@ -2265,7 +2282,7 @@
         // Reset phrase on state change — new state, new musical idea
         this._currentPhrase = null;
         this._phraseRepeats = 0;
-        if (!(this._keysRowActive && this._mindHolds())) this._clearHabitKeys();
+        this._phraseOn = false;
 
         // The mind wrote the pattern that is playing: the state changes, its pattern stays until its next plan
         var held = this._mindHolds() && newState !== 'outro';
@@ -2419,7 +2436,11 @@
         if (Date.now() - (this.lastWaveformChangeTime || 0) < 20000) return;
 
         if (!this._dueByChance('waveform', chance)) return;
+        this._changeWaveformNow();
+    };
 
+    N0body.prototype._changeWaveformNow = function() {
+        if (Date.now() - (this.lastWaveformChangeTime || 0) < 20000) return;
         var currentWaveform = this.currentWaveform;
         var options = this.config.waveforms.filter(function(w) { return w !== currentWaveform; });
 
@@ -2492,9 +2513,11 @@
         var stateConf = this.stateConfig[this.currentState];
         // Apply director density modifier and supervisor polyphony scale
         var probability = stateConf.drums.probability * (this._drumDensityModifier || 1.0) * (this._supervisorPolyphonyScale || 1.0);
+        // no beat yet (the first moment of a set): nothing is hit before the pattern runs
+        if (MK1.sequencer.timeOf && !this._clock()) return;
         if (rng() < probability) {
             var pad = this._chooseDrumPad();
-            MK1.drums.hit(pad, randomBetween(0.55, 1));
+            this._hitInTime(pad, randomBetween(0.55, 1));
             this._lastDrumTime = now;
             this.stats.drumsPlayed++;
             this._learn({ type: 'drum', pad: pad });
@@ -2517,13 +2540,18 @@
         // Like a real track: ~50% of the time has melody, ~50% is drums only
         switch (this.currentState) {
             case 'intro':
-                // Intro: long textural notes — always play, spacing provides the sparseness
-                var introNote = this._chooseSynthNote();
-                var introDuration = randomBetween(2, 5);
-                // on a beat of the pattern that is playing; free only if there is no sequencer to lean on
-                if (!this._oneShot([{ note: introNote, offset: 0, length: Math.round(introDuration * 1000 / (beatMs / 4)) }], 4)) {
-                    playSynth(introNote, introDuration);
+                // the first note of a set waits for the pattern to be running: nothing is played before there is a beat
+                if (!this._clock() && MK1.sequencer.timeOf && (this._clockWaits = (this._clockWaits || 0) + 1) <= 40) {
+                    this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, 100);
+                    return;
                 }
+                this._clockWaits = 0;
+                // Intro: long textural notes — always play, spacing provides the sparseness
+                var introNote = shiftOctave(this._chooseSynthNote(), randomFrom([-1, 0, 0]));
+                var introDuration = randomBetween(2, 5);
+                // played on the keys, on a beat of the pattern that is running
+                this._showKeys(introNote);
+                playSynth(introNote, introDuration, randomBetween(0.6, 0.9), this._beatTime([0, 4, 8, 12]));
                 this.stats.synthNotesPlayed++;
                 this._learn({ type: 'synth', note: introNote });
                 this._trackEnergy('synth');
@@ -2534,8 +2562,10 @@
             case 'outro':
                 // Outro: one long sustained note every 4-8 bars, fading
                 if (rng() < 0.15) {
-                    var outroNote = this._chooseSynthNote();
-                    playSynth(outroNote, randomBetween(2, 5));
+                    // the drums are gone but the sequencer still counts: the last notes fall on its beats too
+                    var outroNote = shiftOctave(this._chooseSynthNote(), randomFrom([-1, -1, 0]));
+                    this._showKeys(outroNote);
+                    playSynth(outroNote, randomBetween(2, 5), randomBetween(0.45, 0.75), this._beatTime([0, 8]));
                     this.stats.synthNotesPlayed++;
                     this._trackAction({ type: 'synth', note: outroNote, duration: 3 });
                 }
@@ -2543,21 +2573,26 @@
                 return;
         }
 
-        if (this._keysRowActive && this._mindHolds()) {
-            this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, barMs);
-            return;
+        // a melody the mind wrote on the keys row loops by itself; when its hold ends the row is given back
+        if (this._keysRowActive) {
+            if (this._mindHolds()) {
+                this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, barMs);
+                return;
+            }
+            this._clearKeysRow();
         }
 
         // For buildup/peak/breakdown: phrases, not single notes.
-        // On mk-1's keys row the phrase runs on the sequencer's clock, with the drums and their swing.
-        // This timer only wakes once a bar to decide; it is never the clock of a note
-        if (MK1.sequencer.setNote && MK1.sequencer.isPlaying()) {
-            this._phraseBar();
-            this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, barMs);
+        // n0body plays them on the keys, over the pattern, the way a player does: each note is asked for a little
+        // ahead, at the exact moment the pattern reaches its step. This timer only wakes on every beat to look ahead
+        var clock = this._clock();
+        if (clock) {
+            this._phraseBeat(clock);
+            this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, beatMs);
             return;
         }
 
-        // No keys row to write on (an older mk-1): the old way, on a timer of its own
+        // No clock to lean on (an older mk-1, or the sequencer stopped): the old way, on a timer of its own
         if (!this._currentPhrase || this._phraseRepeats >= this._phraseMaxRepeats) {
             this._generatePhrase();
         }
@@ -2566,148 +2601,143 @@
         this._playPhraseNote();
     };
 
-    // One bar of a phrase on the keys row: place it when it is new, score it, move on when it has had its bars
-    N0body.prototype._phraseBar = function() {
+    // mk-1's clock while its sequencer runs: the time on the audio clock and the length of a step. null without one
+    N0body.prototype._clock = function() {
+        if (typeof MK1 === 'undefined' || !MK1.sequencer.timeOf || !MK1.sequencer.isPlaying() || !MK1.utils.getHealth) return null;
+        var now = MK1.utils.getHealth().currentTime;
+        if (typeof now !== 'number' || !(now > 0)) return null;
+        var step = MK1.sequencer.stepLength ? MK1.sequencer.stepLength() : 60 / (this.currentBPM || 120) / 4;
+        return { now: now, step: step };
+    };
+
+    // The soonest moment the pattern reaches one of these steps (0–15). null when there is no clock
+    N0body.prototype._nextTime = function(steps) {
+        var best = null;
+        for (var i = 0; i < steps.length; i++) {
+            var t = MK1.sequencer.timeOf(steps[i] + 1);
+            if (t !== null && (best === null || t < best)) best = t;
+        }
+        return best;
+    };
+
+    // _nextTime when the pattern runs, null when it doesn't (the note is then played right away)
+    N0body.prototype._beatTime = function(steps) {
+        return this._clock() ? this._nextTime(steps) : null;
+    };
+
+    // A hit played by hand over the pattern: on its next sixteenth (or one of steps) when there is a clock,
+    // right now when there isn't
+    N0body.prototype._hitInTime = function(pad, velocity, steps) {
+        var time = this._beatTime(steps || ALL_STEPS);
+        if (time !== null) MK1.drums.hit(pad, velocity === undefined ? 1 : velocity, time);
+        else MK1.drums.hit(pad, velocity);
+    };
+
+    // Where the notes of a phrase fall, chosen against the kick that is playing
+    N0body.prototype._chooseKeySteps = function(count) {
+        var kick = [];
+        if (MK1.sequencer.getStep) {
+            for (var s = 0; s < 16; s++) if (MK1.sequencer.getStep(1, s + 1)) kick.push(s);
+        }
+        if (kick.length === 0) kick = [0, 4, 8, 12];
+        var free = function(list) { return list.filter(function(x) { return kick.indexOf(x) === -1; }); };
+        var pool;
+        var feel = rng();
+        if (this.currentState === 'breakdown') {
+            // the synth leads: wide, on beats and eighths
+            pool = [0, 2, 4, 6, 8, 10, 12, 14];
+        } else if (feel < 0.5) {
+            // between the kicks
+            pool = free([2, 6, 10, 14, 3, 7, 11, 15]);
+        } else if (feel < 0.8) {
+            // on the kicks
+            pool = kick.slice();
+        } else {
+            // answering: a step or three after each kick
+            pool = [];
+            kick.forEach(function(k) { pool.push((k + 1) % 16); pool.push((k + 3) % 16); });
+            pool = free(pool);
+        }
+        pool = pool.filter(function(x, i) { return pool.indexOf(x) === i; });
+        [2, 6, 10, 14, 0, 4, 8, 12].forEach(function(x) { if (pool.length < count && pool.indexOf(x) === -1) pool.push(x); });
+        var steps = [];
+        while (steps.length < count && pool.length > 0) {
+            steps.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+        }
+        return steps.sort(function(a, b) { return a - b; });
+    };
+
+    // One beat of a phrase. Notes whose step comes up within the next beat and a half are played, each once per bar
+    N0body.prototype._phraseBeat = function(clock) {
         if (!this._currentPhrase || this._phraseRepeats >= this._phraseMaxRepeats) {
             this._generatePhrase();
-            this._phraseBars = 0;
-            // a phrase of the mind's (playSynthPhrase) is played once by its own call, not looped here
-            this._placePhrase();
-            return;
+            this._startPhrase();
         }
-        this._phraseBars = (this._phraseBars || 0) + 1;
+        var phrase = this._currentPhrase;
+        this._phraseBeats = (this._phraseBeats || 0) + 1;
 
-        // in a buildup the phrase arrives in pieces: a new note joins every two bars
-        if (this._habitKeysOn && this.currentState === 'buildup' && this._phraseShown < this._currentPhrase.length && this._phraseBars % 2 === 0) {
-            this._placePhrase(this._phraseShown + 1);
-        }
+        if (this._phraseOn) {
+            var horizon = clock.step * 6;
+            for (var i = 0; i < this._phraseShown && i < phrase.length; i++) {
+                var time = MK1.sequencer.timeOf(this._phraseSteps[i] + 1);
+                if (time === null || time - clock.now > horizon) continue;
+                // already played in this bar
+                if (this._phraseLast[i] && time - this._phraseLast[i] < clock.step * 8) continue;
+                this._phraseLast[i] = time;
 
-        if (this._habitKeysOn) {
-            var shown = this._phraseShown || 0;
-            this.stats.synthNotesPlayed += shown;
-            for (var i = 0; i < shown; i++) {
-                this._learn({ type: 'synth', note: this._currentPhrase[i].note });
+                var next = i + 1 < this._phraseSteps.length ? this._phraseSteps[i + 1] : this._phraseSteps[0] + 16;
+                // as long as it was written, but never over the next note of the phrase
+                var hold = Math.min(phrase[i].duration, Math.max(1, next - this._phraseSteps[i]) * clock.step);
+                // a hand, not a grid: a few milliseconds either way, never the same weight twice
+                playSynth(shiftOctave(phrase[i].note, this._phraseOctave), hold, randomBetween(0.7, 1), time + randomBetween(-0.012, 0.012));
+                this.stats.synthNotesPlayed++;
+                this._learn({ type: 'synth', note: phrase[i].note });
+                this._trackEnergy('synth');
+                this._trackAction({ type: 'synth', note: phrase[i].note, duration: hold });
             }
-            this._trackEnergy('synth');
-            this._trackAction({ type: 'synth', note: this._currentPhrase[0].note });
         }
 
+        if (this._phraseBeats % 4 !== 0) return;
+
+        // a bar has gone by
+        var bars = this._phraseBeats / 4;
+        // in a buildup the phrase arrives in pieces: a new note joins every two bars
+        if (this._phraseOn && this.currentState === 'buildup' && this._phraseShown < phrase.length && bars % 2 === 0) {
+            this._phraseShown++;
+        }
         // a bar of the phrase is one repetition: score it like before
         this._phraseRepeats++;
-        if (this._phraseContext && this._habitKeysOn) {
+        if (this._phraseContext && (this._phraseOn || this._phraseFromMind)) {
             var recentActions = this.shortTermMemory.getRecent(10);
             var reward = evaluateReward(recentActions, this.currentState, this.knowledge.rewardModel);
             var heard = this._earScore(this.currentState);
             if (heard !== null) reward = 0.5 * reward + 0.5 * heard;
             if (!this._phraseRewardsSession) this._phraseRewardsSession = [];
-            this._phraseRewardsSession.push({ notes: this._currentPhrase, context: this._phraseContext, reward: reward });
+            this._phraseRewardsSession.push({ notes: phrase, context: this._phraseContext, reward: reward });
         }
     };
 
-    // Where the notes of a phrase fall in the bar is decided against the kick that is playing:
-    // between the kicks (groove), on them (weight), or answering them a step late
-    N0body.prototype._placePhrase = function(howMany) {
+    // A new phrase: where its notes fall against the kick, in which octave, and whether it is played at all
+    N0body.prototype._startPhrase = function() {
         var phrase = this._currentPhrase;
-        if (!phrase || !MK1.sequencer.setNote) return;
+        this._phraseBeats = 0;
+        this._phraseLast = [];
+        this._phraseFromMind = false;
         var presence = (this._synthPresenceModifier === undefined ? 1.0 : this._synthPresenceModifier) * (this._supervisorPolyphonyScale || 1.0);
-        if (presence < 1 && rng() > presence) {
-            // the mind asked for less synth: this phrase sits out
-            this._clearHabitKeys();
-            this._phraseShown = 0;
-            return;
-        }
+        // the mind asked for less synth: this phrase sits out
+        this._phraseOn = !(presence < 1 && rng() > presence);
+        this._phraseSteps = this._chooseKeySteps(phrase.length);
+        this._phraseShown = this.currentState === 'buildup' ? Math.max(1, Math.ceil(phrase.length * 0.5)) : phrase.length;
 
-        if (howMany === undefined) {
-            howMany = this.currentState === 'buildup' ? Math.max(1, Math.ceil(phrase.length * 0.5)) : phrase.length;
-            this._phraseSteps = this._chooseKeySteps(phrase.length);
-        }
-        howMany = Math.min(howMany, phrase.length);
-        var steps = this._phraseSteps;
-        var sixteenth = 60 / (this.currentBPM || 120) / 4;
-
-        for (var clear = 1; clear <= 16; clear++) MK1.sequencer.setNote(clear, null);
-        this._row = [];
-        for (var i = 0; i < howMany; i++) {
-            var next = i + 1 < steps.length ? steps[i + 1] : steps[0] + 16;
-            // as long as it was written, but never over the next note of the phrase
-            var length = clamp(Math.round(phrase[i].duration / sixteenth), 1, Math.max(1, next - steps[i]));
-            MK1.sequencer.setNote(steps[i] + 1, mk1Note(phrase[i].note), length);
-            this._row[steps[i]] = { note: mk1Note(phrase[i].note), length: length };
-        }
-        this._habitKeysOn = true;
-        this._phraseShown = howMany;
+        // the whole keyboard, not one corner of it: low when it is sparse, up when it is open
+        var registers = { buildup: [0, 0, 0, 1], peak: [-1, 0, 0, 1, 1], breakdown: [0, 1, 1] }[this.currentState] || [0];
+        this._phraseOctave = randomFrom(registers);
+        this._showKeys(shiftOctave(phrase[0].note, this._phraseOctave));
     };
 
-    N0body.prototype._chooseKeySteps = function(count) {
-        var kick = [];
-        for (var s = 0; s < 16; s++) {
-            if (MK1.sequencer.getStep && MK1.sequencer.getStep(1, s + 1)) kick.push(s);
-        }
-        var onKick = kick.length ? kick : [0, 4, 8, 12];
-        var pool;
-        var feel = rng();
-        if (this.currentState === 'breakdown') {
-            // the synth leads: wide, on the beats and the eighths
-            pool = [0, 2, 4, 6, 8, 10, 12, 14];
-        } else if (feel < 0.5) {
-            // between the kicks: the eighths the kick leaves free
-            pool = [2, 6, 10, 14, 3, 7, 11, 15].filter(function(step) { return onKick.indexOf(step) === -1; });
-        } else if (feel < 0.8) {
-            // with the kicks
-            pool = onKick.slice();
-        } else {
-            // answering: a step or three after each kick
-            pool = [];
-            onKick.forEach(function(k) { pool.push((k + 1) % 16); pool.push((k + 3) % 16); });
-        }
-        var unique = pool.filter(function(step, index) { return pool.indexOf(step) === index; });
-        // not enough places of that kind in this bar: fill from the eighths
-        [0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15].forEach(function(step) {
-            if (unique.length < count && unique.indexOf(step) === -1) unique.push(step);
-        });
-        var chosen = [];
-        while (chosen.length < count && unique.length) {
-            chosen.push(unique.splice(Math.floor(rng() * unique.length), 1)[0]);
-        }
-        return chosen.sort(function(a, b) { return a - b; });
-    };
-
-    // A note played once but in time: written on the keys row a few steps ahead of where the sequencer is,
-    // and taken off after it has sounded. The timer only removes it; the sequencer is the one that plays it.
-    // notes: [{ note, offset (steps from the anchor), length (steps) }]; quant: the anchor falls on a multiple of it
-    N0body.prototype._oneShot = function(notes, quant) {
-        if (typeof MK1 === 'undefined' || !MK1.sequencer.setNote || !MK1.sequencer.isPlaying() || !MK1.utils.getState) return false;
-        var now = MK1.utils.getState().currentStep;
-        if (typeof now !== 'number') return false;
-        var self = this;
-        var stepMs = 60000 / (this.currentBPM || 120) / 4;
-        // two steps of margin: the scheduler is already a little ahead of what is heard
-        var anchor = Math.ceil((now + 2) / quant) * quant;
-        if (!this._gridTimers) this._gridTimers = [];
-        var placed = 0;
-        notes.forEach(function(n) {
-            // past thirteen steps ahead it would wrap onto the step being played
-            if (n.offset < 0 || anchor + n.offset - now > 13) return;
-            var step = (anchor + n.offset) % 16;
-            MK1.sequencer.setNote(step + 1, mk1Note(n.note), Math.max(1, n.length));
-            placed++;
-            var tid = setTimeout(function() {
-                // back to whatever loops there, or to nothing
-                var loop = self._row && self._row[step];
-                MK1.sequencer.setNote(step + 1, loop ? loop.note : null, loop ? loop.length : undefined);
-            }, (anchor + n.offset - now + 1.5) * stepMs);
-            self._gridTimers.push(tid);
-        });
-        if (this._gridTimers.length > 64) this._gridTimers.splice(0, this._gridTimers.length - 64);
-        return placed > 0;
-    };
-
-    N0body.prototype._clearHabitKeys = function() {
-        if (!this._habitKeysOn) return;
-        this._habitKeysOn = false;
-        this._row = [];
-        if (typeof MK1 === 'undefined' || !MK1.sequencer.setNote) return;
-        for (var step = 1; step <= 16; step++) MK1.sequencer.setNote(step, null);
+    // the keys on screen move to where n0body is playing, so the ones it presses are seen
+    N0body.prototype._showKeys = function(note) {
+        if (typeof MK1 !== 'undefined' && MK1.synth.setOctave) MK1.synth.setOctave(octaveOf(mk1Note(note)));
     };
 
     // Generate a new 2-4 note phrase that repeats for 4-16 bars
@@ -2974,6 +3004,11 @@
 
     // Apply a groove object to the MK1 sequencer
     N0body.prototype._applyGrooveToSequencer = function(groove) {
+        // a track the new groove doesn't use goes quiet; it used to stay on from the groove before
+        for (var quiet = 1; quiet <= 8; quiet++) {
+            if (groove.hasOwnProperty(quiet)) continue;
+            for (var qs = 1; qs <= 16; qs++) MK1.sequencer.setStep(quiet, qs, false);
+        }
         for (var track in groove) {
             if (!groove.hasOwnProperty(track)) continue;
             var patternName = groove[track];
@@ -3463,7 +3498,7 @@
                     switch (type) {
                         case 'drop':
                             // Cymbal crash + immediate peak energy
-                            if (typeof MK1 !== 'undefined') MK1.drums.hit(7);
+                            if (typeof MK1 !== 'undefined') self._hitInTime(7, 1, [0, 4, 8, 12]);
                             self._energyModifier = 1.0;
                             console.log('[n0body director] triggered DROP');
                             return true;
@@ -3579,16 +3614,23 @@
                         self._phraseTimeouts.forEach(function(id) { clearTimeout(id); });
                     }
                     self._phraseTimeouts = [];
-                    // habit's loop steps aside first, so the phrase is heard alone
-                    self._clearHabitKeys();
-                    var sixteenthSec = 60 / (self.currentBPM || 120) / 4;
-                    var onGrid = normalizedPhrase.map(function(n, i) {
-                        var offset = Math.round(n.delay / sixteenthSec);
-                        var nextOffset = i + 1 < normalizedPhrase.length ? Math.round(normalizedPhrase[i + 1].delay / sixteenthSec) : offset + 4;
-                        return { note: n.note, offset: offset, length: clamp(Math.round(n.duration / sixteenthSec), 1, Math.max(1, nextOffset - offset)) };
-                    });
-                    // in time with the pattern when there is one; on a timer of its own only without a sequencer
-                    if (!self._oneShot(onGrid, 2)) {
+                    // habit's phrase steps aside first, so this one is heard alone
+                    self._phraseOn = false;
+                    self._phraseFromMind = true;
+                    self._phraseBeats = 0;
+                    var clock = self._clock();
+                    // played on the keys from the next eighth of the pattern, each note at its exact moment
+                    var from = clock ? self._nextTime([0, 2, 4, 6, 8, 10, 12, 14]) : null;
+                    if (from !== null) {
+                        var sixteenthSec = 60 / (self.currentBPM || 120) / 4;
+                        self._showKeys(normalizedPhrase[0].note);
+                        normalizedPhrase.forEach(function(n, i) {
+                            var offset = Math.round(n.delay / sixteenthSec);
+                            var nextOffset = i + 1 < normalizedPhrase.length ? Math.round(normalizedPhrase[i + 1].delay / sixteenthSec) : offset + 4;
+                            var hold = Math.min(n.duration, Math.max(1, nextOffset - offset) * clock.step);
+                            playSynth(n.note, hold, randomBetween(0.75, 1), from + offset * clock.step);
+                        });
+                    } else {
                         normalizedPhrase.forEach(function(n) {
                             var tid = setTimeout(function() {
                                 if (self.isPlaying) playSynth(n.note, n.duration, n.velocity);
@@ -3636,7 +3678,11 @@
                         toHit.forEach(function(k) { if (typeof drums[k] === 'number') velocity[k] = clamp(drums[k], 0.05, 1); });
                     }
                     toHit = toHit.filter(function(d) { return drumMap[d] !== undefined; });
-                    toHit.forEach(function(d) { MK1.drums.hit(drumMap[d], velocity[d]); });
+                    var hitAt = self._beatTime(ALL_STEPS);
+                    toHit.forEach(function(d) {
+                        if (hitAt !== null) MK1.drums.hit(drumMap[d], velocity[d] === undefined ? 1 : velocity[d], hitAt);
+                        else MK1.drums.hit(drumMap[d], velocity[d]);
+                    });
                     if (toHit.length > 0) { console.log('[n0body director] hit: ' + toHit.join('+')); return true; }
                     return false;
                 },
@@ -3673,13 +3719,12 @@
                     } else {
                         return false;
                     }
-                    self._habitKeysOn = false;
-                    self._row = [];
+                    self._phraseOn = false;
                     var placed = 0;
                     for (var st = 0; st < 16; st++) {
                         var name = typeof notes[st] === 'string' ? mk1Note(notes[st]) : null;
                         MK1.sequencer.setNote(st + 1, name);
-                        if (name) { placed++; self._row[st] = { note: name, length: undefined }; }
+                        if (name) placed++;
                     }
                     self._keysRowActive = placed > 0;
                     if (placed > 0) {

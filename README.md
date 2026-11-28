@@ -109,9 +109,9 @@ n0body hears mk-1's output while it plays: level, low end, air, the space betwee
 
 When a set ends n0body decides by itself whether to keep it. A set it lets go still counts as played and leaves its reason behind, but teaches it nothing: grooves, phrases and preferences go back to what they were. Nobody rates it.
 
-### One clock
+### Over the pattern
 
-Its phrases are written on mk-1's sequencer, next to the drums: melody and rhythm run on the same clock and share the swing, and each note is placed against the kick that is playing.
+n0body plays the keys over the pattern, on the keyboard, like a player: nothing it plays is written into the sequencer. Every note is asked for at the exact moment the pattern reaches its step, so melody and rhythm share one clock and the swing, from the first note of a set to the last of the outro. It moves across the whole keyboard and changes its sound when a new part begins.
 
 ## Controls
 
