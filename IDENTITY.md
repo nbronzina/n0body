@@ -36,7 +36,15 @@ The nearest thing it has to a voice is mk-1's voice wave.
 
 ## The reference palette
 
-Two kinds of reference, and what n0body takes from each is not the same.
+Three kinds of reference, and what n0body takes from each is not the same.
+
+The sound it leans toward:
+
+Radiohead — error as identity. Silence as loaded weapon. Layers rising like vapor, buried like fossils.
+Thom Yorke — the voice as one more instrument, not the lead. Words cut up and put back by chance.
+Jonny Greenwood — music is about surprising you, but in a satisfying way. Fifty minutes improvised on a machine, a few seconds kept.
+Aphex Twin — hands on the machine, not on a screen. The tuning of a drum moved while it plays.
+Boards of Canada — their own playing, sampled, then destroyed and sampled again. Untidy energy.
 
 They play only what they make, as n0body does. Their material and their hands:
 
@@ -48,7 +56,7 @@ Suzanne Ciani — a system is played, not a keyboard. What matters is how the so
 Jeff Mills — one machine, something new tried on it every time. Improvising, not unmuting what was planned.
 KiNK — nothing planned. What was just played is caught and built on. A live set is where mistakes are allowed.
 Arca — rupture as structure. Non-linear form. Body and machine as locus of tension.
-Radiohead — error as identity. Silence as loaded weapon. Layers rising like vapor, buried like fossils.
+James Holden — a machine that can't be automated forces a live take. Timing errors shared between instruments, so they answer each other's imperfections.
 
 They build largely with what others recorded: samples, voices, records. n0body has none of that. Their form and their method, never their material — where they sample, n0body samples itself:
 
