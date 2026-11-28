@@ -40,6 +40,8 @@
     var FLATS = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
     function mk1Note(note) {
         if (typeof note !== 'string') return note;
+        // a chord is its notes joined with +: 'G3+D4'
+        if (note.indexOf('+') !== -1) return note.split('+').map(mk1Note).join('+');
         var m = note.match(/^([A-Ga-g])([b#]?)(\d)$/);
         if (!m) return note;
         var name = m[1].toUpperCase() + m[2];
@@ -48,7 +50,8 @@
     // time (optional): an exact moment on mk-1's audio clock. The key is pressed then, and lights then
     var NOTE_INDEX = { C: 0, 'C#': 1, D: 2, 'D#': 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, A: 9, 'A#': 10, B: 11 };
     function midiOf(note) {
-        var m = typeof note === 'string' && mk1Note(note).match(/^([A-G]#?)(\d)$/);
+        // of a chord, its first note
+        var m = typeof note === 'string' && mk1Note(note.split('+')[0]).match(/^([A-G]#?)(\d)$/);
         return m ? 12 * (parseInt(m[2], 10) + 1) + NOTE_INDEX[m[1]] : null;
     }
     // How hard a pitch pulls against the root of the scale, by its distance in semitones (0 = home, 1 = as far as
@@ -59,41 +62,60 @@
     var TENSION_TARGET = { intro: 0.22, buildup: 0.38, peak: 0.4, breakdown: 0.28, outro: 0.15 };
     // value 0–1: how far from home the notes are (three quarters) and how wide they leap (one quarter)
     function tensionOf(notes, root) {
-        var pull = 0, weight = 0, leap = 0;
+        var pull = 0, weight = 0, leap = 0, before = null, moves = 0;
         for (var i = 0; i < notes.length; i++) {
             if (notes[i].m === null) return null;
             pull += PITCH_TENSION[((notes[i].m - root) % 12 + 12) % 12] * notes[i].d;
             weight += notes[i].d;
-            // an octave is the same note somewhere else: it doesn't count as a leap
-            var gap = i > 0 ? Math.abs(notes[i].m - notes[i - 1].m) : 0;
+            // an octave is the same note somewhere else: it doesn't count as a leap. Nor do the other notes of a chord
+            if (notes[i].c) continue;
+            var gap = before === null ? 0 : Math.abs(notes[i].m - before);
+            before = notes[i].m;
+            moves++;
             if (gap % 12 !== 0) leap += Math.min(12, gap);
         }
         if (!(weight > 0)) return null;
         pull = pull / weight;
-        leap = notes.length > 1 ? leap / (notes.length - 1) / 12 : 0;
+        leap = moves > 1 ? leap / (moves - 1) / 12 : 0;
         var last = ((notes[notes.length - 1].m - root) % 12 + 12) % 12;
         return { value: 0.75 * pull + 0.25 * leap, pull: pull, leap: leap, last: last, home: last === 0 || last === 7, notes: notes.length };
     }
     // the last notes it played: pitch, when, how long. Numbers, to know where the harmony stands
     var playedNotes = [];
     function playSynth(note, duration, velocity, time) {
-        var midi = midiOf(note);
-        if (midi !== null) {
-            playedNotes.push({ m: midi, at: Date.now(), d: duration > 0 ? duration : 0.2 });
-            if (playedNotes.length > 64) playedNotes.shift();
+        var parts = typeof note === 'string' ? mk1Note(note).split('+').slice(0, 4) : [note];
+        // the notes of a chord share the weight, so three keys are not three times as loud
+        var level = (velocity === undefined ? 1 : velocity) * (parts.length > 1 ? 0.8 : 1);
+        for (var i = 0; i < parts.length; i++) {
+            var midi = midiOf(parts[i]);
+            if (midi !== null) {
+                playedNotes.push({ m: midi, at: Date.now(), d: duration > 0 ? duration : 0.2, c: i > 0 });
+                if (playedNotes.length > 64) playedNotes.shift();
+            }
+            if (typeof time === 'number') MK1.synth.play(parts[i], duration, level, time);
+            else if (velocity === undefined && parts.length === 1) MK1.synth.play(parts[i], duration);
+            else MK1.synth.play(parts[i], duration, level);
         }
-        if (typeof time === 'number') MK1.synth.play(mk1Note(note), duration, velocity === undefined ? 1 : velocity, time);
-        else MK1.synth.play(mk1Note(note), duration, velocity);
     }
     // the same note, octaves up or down, inside mk-1's keyboard (C2–C7)
     function shiftOctave(note, by) {
+        if (typeof note === 'string' && note.indexOf('+') !== -1) return note.split('+').map(function(n) { return shiftOctave(n, by); }).join('+');
         var m = typeof note === 'string' && note.match(/^([A-Ga-g][b#]?)(\d)$/);
         if (!m || !by) return note;
         return m[1] + clamp(parseInt(m[2], 10) + by, 2, 6);
     }
+    // what the mind may write for a note: "G3", a chord as "G3+D4" or ["G3", "D4"], or { note | notes }.
+    // Returns the name n0body plays ('G3', 'G3+D4'), or null when it isn't one
+    function noteName(spec) {
+        if (spec && typeof spec === 'object' && !Array.isArray(spec)) spec = spec.notes || spec.note;
+        if (Array.isArray(spec)) spec = spec.join('+');
+        if (typeof spec !== 'string') return null;
+        var parts = spec.replace(/\s/g, '').split('+').filter(function(n) { return /^[A-Ga-g][b#]?\d$/.test(n); }).slice(0, 4);
+        return parts.length ? parts.join('+') : null;
+    }
     var ALL_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
     function octaveOf(note) {
-        var m = typeof note === 'string' && note.match(/(\d)$/);
+        var m = typeof note === 'string' && note.split('+')[0].match(/(\d)$/);
         return m ? parseInt(m[1], 10) : 4;
     }
 
@@ -788,6 +810,7 @@
         this._clockWaits = 0;
         this._phraseOn = false;
         this._outroPlayed = false;
+        this._motifOn = false;
         playedNotes.length = 0;
         this._playedThisSet = {};
         this._tensionByState = {};
@@ -853,6 +876,7 @@
         this._llmHoldUntil = 0;
         this._clearKeysRow();
         this._phraseOn = false;
+        this._motifOn = false;
         // loops leave on the bar line: the outro is played, not replayed
         this._dropLoops(false);
 
@@ -1196,7 +1220,7 @@
             this.knowledge.drums[state][action.pad] = clamp(current + (reward * lr), 0.1, 5.0);
         }
 
-        if (action.type === 'synth' && action.note) {
+        if (action.type === 'synth' && action.note && action.note.indexOf('+') === -1) {
             var key = this.currentScaleName + '_' + state;
             if (!this.knowledge.notes[key]) {
                 this.knowledge.notes[key] = {};
@@ -2531,10 +2555,12 @@
         // Instead of jumping FX values, sweep the filter over 8 bars
         this._filterSweepTransition(newState);
 
-        // Reset phrase on state change — new state, new musical idea
-        this._currentPhrase = null;
-        this._phraseRepeats = 0;
-        this._phraseOn = false;
+        // Reset phrase on state change — new state, new musical idea. A motif from the mind keeps its bars
+        if (!this._motifOn) {
+            this._currentPhrase = null;
+            this._phraseRepeats = 0;
+            this._phraseOn = false;
+        }
 
         // The mind wrote the pattern that is playing: the state changes, its pattern stays until its next plan
         var held = this._mindHolds() && newState !== 'outro';
@@ -2790,6 +2816,19 @@
         var beatMs = 60000 / (this.currentBPM || 120);
         var barMs = beatMs * 4;
 
+        // A motif the mind asked for runs its bars whatever the part of the set, and through a change of part
+        if (this._motifOn) {
+            var motifClock = this._clock();
+            if (motifClock && this._currentPhrase && this._phraseRepeats < this._phraseMaxRepeats) {
+                this._phraseBeat(motifClock);
+                this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, beatMs);
+                return;
+            }
+            this._motifOn = false;
+            this._phraseOn = false;
+            this._currentPhrase = null;
+        }
+
         // Synth presence by state — not all states have synth
         // Like a real track: ~50% of the time has melody, ~50% is drums only
         switch (this.currentState) {
@@ -2942,6 +2981,11 @@
                 // already played in this bar
                 if (this._phraseLast[i] && time - this._phraseLast[i] < clock.step * 8) continue;
                 this._phraseLast[i] = time;
+                // a motif the mind asked to breathe: it sounds some bars and keeps quiet others
+                if (this._phraseRest) {
+                    var bar = Math.floor((time - this._phraseRest.from) / (16 * clock.step) + 0.02);
+                    if (bar >= 0 && bar % (this._phraseRest.play + this._phraseRest.rest) >= this._phraseRest.play) continue;
+                }
 
                 var next = i + 1 < this._phraseSteps.length ? this._phraseSteps[i + 1] : this._phraseSteps[0] + 16;
                 // as long as it was written, but never over the next note of the phrase
@@ -2984,6 +3028,8 @@
         this._phraseBeats = 0;
         this._phraseLast = [];
         this._phraseFromMind = false;
+        this._motifOn = false;
+        this._phraseRest = null;
         var presence = (this._synthPresenceModifier === undefined ? 1.0 : this._synthPresenceModifier) * (this._supervisorPolyphonyScale || 1.0);
         // the mind asked for less synth: this phrase sits out
         this._phraseOn = !(presence < 1 && rng() > presence);
@@ -3881,9 +3927,9 @@
                     // phrase: ["C4", "E4", "G4"] or [{ note: "C4", duration: 0.25, delay: 0 }, ...]
                     if (!Array.isArray(phrase) || phrase.length === 0) return false;
                     var eighth = 60 / (self.currentBPM || 120) / 2;
-                    var normalizedPhrase = phrase.filter(function(n) { return n && (typeof n === 'string' || n.note); }).map(function(n, i) {
-                        if (typeof n === 'string') return { note: n, duration: 0.25, delay: i * eighth };
-                        return { note: n.note, duration: n.duration || 0.25, delay: n.delay !== undefined ? n.delay : i * eighth };
+                    var normalizedPhrase = phrase.filter(function(n) { return noteName(n) !== null; }).map(function(n, i) {
+                        if (typeof n === 'string' || Array.isArray(n)) return { note: noteName(n), duration: 0.25, delay: i * eighth };
+                        return { note: noteName(n), duration: n.duration || 0.25, delay: n.delay !== undefined ? n.delay : i * eighth };
                     });
                     if (normalizedPhrase.length === 0) return false;
                     // Clear any pending phrase timeouts before scheduling new ones
@@ -3894,6 +3940,8 @@
                     // habit's phrase steps aside first, so this one is heard alone
                     self._phraseOn = false;
                     self._phraseFromMind = true;
+                    self._motifOn = false;
+                    self._phraseRest = null;
                     self._phraseBeats = 0;
                     var clock = self._clock();
                     // played on the keys from the next eighth of the pattern, each note at its exact moment
@@ -3946,6 +3994,54 @@
 
                 stopLoop: function() {
                     return self._loopStop('B');
+                },
+
+                // A motif: a few notes or chords, each on its own step of the bar, played on the keys over the pattern
+                // and repeated in the same place for as many bars as asked. Nothing is written into the sequencer.
+                // { notes: ["G3", "B3+D4", "A3"], steps: [1, 7, 11], bars: 8, play: 2, rest: 2 }
+                playMotif: function(motif) {
+                    if (typeof MK1 === 'undefined' || !self.isPlaying || self.isEnding) return false;
+                    if (Array.isArray(motif)) motif = { notes: motif };
+                    if (!motif || !Array.isArray(motif.notes)) return false;
+                    var names = motif.notes.map(noteName).filter(function(n) { return n !== null; }).slice(0, 8);
+                    if (names.length === 0) return false;
+                    var steps = Array.isArray(motif.steps) ? motif.steps.map(function(st) { return Math.round(st) - 1; }) : [];
+                    var valid = steps.length >= names.length && steps.slice(0, names.length).every(function(st, i, list) {
+                        return st >= 0 && st <= 15 && list.indexOf(st) === i;
+                    });
+                    // no steps given, or steps that don't make sense: placed against the kick, like habit's
+                    if (!valid) steps = self._chooseKeySteps(names.length);
+                    var placed = names.map(function(n, i) { return { note: n, step: steps[i] }; })
+                        .filter(function(x) { return x.step !== undefined; })
+                        .sort(function(x, y) { return x.step - y.step; });
+                    if (placed.length === 0) return false;
+                    var stepSec = 60 / (self.currentBPM || 120) / 4;
+                    var held = typeof motif.hold === 'number' ? clamp(motif.hold, 0.5, 16) : 0;
+                    self._currentPhrase = placed.map(function(x, i) {
+                        var next = i + 1 < placed.length ? placed[i + 1].step : placed[0].step + 16;
+                        return { note: x.note, duration: (held || (next - x.step)) * stepSec };
+                    });
+                    self._phraseSteps = placed.map(function(x) { return x.step; });
+                    self._phraseContext = self.currentState + '_' + (self.currentMood || 'neutral') + '_' + (self.currentScaleName || 'cMinor');
+                    self._phraseIndex = 0;
+                    self._phraseRepeats = 0;
+                    self._phraseMaxRepeats = clamp(Math.round(motif.bars) || 8, 1, 64);
+                    self._phraseBeats = 0;
+                    self._phraseLast = [];
+                    self._phraseShown = placed.length;
+                    self._phraseOctave = 0;
+                    self._phraseOn = true;
+                    self._phraseFromMind = true;
+                    self._motifOn = true;
+                    var from = self._clock() ? self._nextTime([0]) : null;
+                    self._phraseRest = motif.rest > 0 && from !== null
+                        ? { play: clamp(Math.round(motif.play) || 2, 1, 16), rest: clamp(Math.round(motif.rest), 1, 16), from: from }
+                        : null;
+                    self._showKeys(placed[0].note);
+                    self._trackPattern('synth', placed);
+                    console.log('[n0body director] motif -> ' + placed.map(function(x) { return x.note + '@' + (x.step + 1); }).join(' ') +
+                        ' for ' + self._phraseMaxRepeats + ' bars' + (self._phraseRest ? ' (' + self._phraseRest.play + ' on, ' + self._phraseRest.rest + ' off)' : ''));
+                    return true;
                 },
 
                 setBPM: function(bpm) {
@@ -4012,7 +4108,6 @@
                     } else {
                         return false;
                     }
-                    self._phraseOn = false;
                     var placed = 0;
                     for (var st = 0; st < 16; st++) {
                         var name = typeof notes[st] === 'string' ? mk1Note(notes[st]) : null;
@@ -4021,6 +4116,9 @@
                     }
                     self._keysRowActive = placed > 0;
                     if (placed > 0) {
+                        // a melody written on the row takes the keys: what was being played over it steps aside
+                        self._phraseOn = false;
+                        self._motifOn = false;
                         self._llmHoldUntil = Math.max(self._llmHoldUntil || 0,
                             Date.now() + ((self.llm && self.llm.consultInterval) || 180000) + 30000);
                         if (!MK1.sequencer.isPlaying()) MK1.sequencer.start();
@@ -4315,7 +4413,9 @@
  '- captureLoop: 1-4 — the looper catches that many bars of everything sounding, from the next bar line. Catch a moment worth hearing again (a breakdown melody, a groove before you strip it)\n' +
                 '- playLoop: 1-16 — brings your caught loop back on the next bar line for that many bars, under whatever plays now, then it leaves by itself. stopLoop: null takes it out sooner. A loop only fits the tempo it was caught at: setBPM lets it go\n' +
                 '- hitDrum: "kick" | "snare" | "hihat" | "clap" | "tom1" | "perc" | "cymbal" | "rim", or {"snare": 0.4} for a soft hit (0-1)\n' +
-                '- playSynthPhrase: ["C4", "E4", "G4"] (note names C2-C7; played once, on the eighth notes of the bar that is playing, up to 6 notes) or [{"note": "C4", "duration": 0.5}]\n' +
+                '- playSynthPhrase: ["C4", "E4", "G4"] (note names C2-C7; played once, on the eighth notes of the bar that is playing, up to 6 notes) or [{"note": "C4", "duration": 0.5}]. A chord is notes joined with +: "C3+G3", "D3+G3+A3"\n' +
+                '- playMotif: {"notes": ["G3", "B3+D4", "A3"], "steps": [1, 7, 11], "bars": 8} — a motif played on the keys over the pattern, each note or chord on its step (1-16) of the bar, in the same place every bar, for that many bars (1-64). Optional "play": 2, "rest": 2 makes it sound two bars and keep quiet two; "hold": steps each note lasts (default: until the next one). It replaces whatever the keys were playing; when its bars are over the keys go back to habit\n' +
+                '  What keyboard players do over a beat, for you to use or not: few notes, the same motif in the same place for many bars; a change of one note instead of a new phrase; chords (root+fifth, or suspended: root+fourth+fifth, root+second+fifth) under a single-note hook; one sound kept for a whole part; bars of silence\n' +
                 '- changeWaveform: ' + CONFIG.waveforms.map(function(w) { return '"' + w + '"'; }).join(' | ') + ' — the timbre of every note that follows. Change it when the section changes, not every plan\n' +
                 '- setSynthEnvelope: { attack: 0-1, release: 0-1 }\n' +
                 '- changeScale: ' + Object.keys(SCALES).map(function(name) { return '"' + name + '"'; }).join(' | ') + ' | "related"\n' +
