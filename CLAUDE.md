@@ -273,6 +273,7 @@ n0body communicates with mk-1 via the global `MK1` object:
 - `MK1.fx.setDuck(v)` / `.setMove(v)` — 0–1: the keys stepping back under the kick; a slow swing of every note's filter
 - `MK1.synth.setSound(name)` / `.getSounds()` / `.getSound()` — mk-1's eight sounds (pad, keys, bass, sub, lead, pluck, voice, air): a wave and the keys' sliders set together. The mind's `setSound`; habit doesn't use them
 - `MK1.synth.setGlide(v)` / `.setResonance(v)` / `.setOpen(v)` — 0–1: how the keys sound (0, 0.13 and 0.5 are the plain sound)
+- `MK1.drums.setKit(name)` / `.getKits()` / `.getKit()` — mk-1's four kits (tight, low, high, odd; 'plain' undoes them): the eight pads retuned together. The mind's `setKit`; habit doesn't use them
 - `MK1.drums.setTune(pad, semitones)` / `.setDecay(pad, 0.2–1)` — a pad's pitch and length, changed while it plays
 - `MK1.tempo.setBPM(bpm)` — 70–140
 - `MK1.master.setVolume(v)` — 0–1
@@ -569,7 +570,7 @@ setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
 eighth notes), playMotif, changeWaveform, setSynthEnvelope, changeScale (any scale in
 SCALES), setFX (with duck and move), setSound (one of mk-1's eight sounds),
 setKeys (glide, resonance, open),
-tuneDrums (a pad's pitch and length), captureLoop, playLoop, stopLoop, chopLoop. Memory: savePattern,
+setKit (one of mk-1's four kits), tuneDrums (a pad's pitch and length), captureLoop, playLoop, stopLoop, chopLoop. Memory: savePattern,
 recallPattern, ratePattern.
 
 Keyboard vocabulary, given to the mind and not imposed on habit (Nicolás,
