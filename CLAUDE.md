@@ -267,7 +267,7 @@ n0body communicates with mk-1 via the global `MK1` object:
 - `MK1.utils.getHealth().currentTime` — the audio clock, read when looking a beat ahead
 - `MK1.sequencer.setSwing(0–1)` — back to 0 when a set ends
 - `MK1.master.listen(fn)` — see Listening
-- `MK1.looper.capture(slot, bars)` → Promise, `.play(slot, time)`, `.stop(slot, time)`, `.clear(slot)` — see The looper
+- `MK1.looper.capture(slot, bars)` → Promise, `.play(slot, time)`, `.stop(slot, time)`, `.playSlice(slot, offset, duration, time, rate, level)`, `.clear(slot)` — see The looper
 - `MK1.sequencer.clearAll()`
 - `MK1.fx.setReverb(v)` / `.setDelay(v)` / `.setFilter(v)` / `.setDistortion(v)` / `.setChorus(v)` / `.setCrush(v)` — all 0–1
 - `MK1.tempo.setBPM(bpm)` — 70–140
@@ -420,6 +420,19 @@ bars)` catches whole bars between two bar lines, to the sample; `play` and
 - A loop only fits the tempo it was caught at: any tempo change stops and
   clears every loop (`_dropLoops`). Loops leave on the bar line when stop is
   pressed and are cleared when the set ends.
+- Chops (`_loopChop`, `MK1.looper.playSlice`): one piece of a caught loop
+  played again and again on a rhythm, each at the exact moment the pattern
+  reaches its step (`_chopTick` looks 0.6 s ahead from the 200 ms tick). By
+  habit, half of the times the breakdown's loop comes back it comes back in
+  pieces: a bit that starts on one of the notes being played when it was
+  caught, on a euclidean rhythm, 4 or 8 bars. The mind has `chopLoop` (from,
+  length, rhythm, bars, rate).
+n0body has no material but its own (IDENTITY.md, The material): no samples, no
+voices of others. Where its references sample records, it samples itself, and
+mk-1's voice wave is the nearest thing it has to a voice. Its prompt says so
+and splits the reference palette in two: those who play only what they make
+(material and hands) and those who build with what others recorded (form and
+method, never material).
 This is not an archive: a loop is a few bars in mk-1's memory during a set,
 gone with it. n0body never downloads or exports one.
 
@@ -550,7 +563,7 @@ x hit; a shorter figure repeats to fill the bar; tracks left out keep playing;
 a track can be `"E(3,8)"` or `"E(5,16,2)"`, a euclidean rhythm),
 setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
 eighth notes), playMotif, changeWaveform, setSynthEnvelope, changeScale (any scale in
-SCALES), setFX, captureLoop, playLoop, stopLoop. Memory: savePattern,
+SCALES), setFX, captureLoop, playLoop, stopLoop, chopLoop. Memory: savePattern,
 recallPattern, ratePattern.
 
 Keyboard vocabulary, given to the mind and not imposed on habit (Nicolás,

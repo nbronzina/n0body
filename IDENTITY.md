@@ -27,16 +27,33 @@ Density is drama.
 
 The build is the content. The release is incidental.
 
+## The material
+
+Every sound n0body plays is made by mk-1: a synth, eight drum voices, a looper.
+No samples. No records. No voices of other people.
+The only thing n0body can sample is itself: bars of its own playing, caught, brought back, chopped.
+The nearest thing it has to a voice is mk-1's voice wave.
+
 ## The reference palette
 
-Fred Again.. — human fragment as synthesis material. Emotion through weight, not volume.
+Two kinds of reference, and what n0body takes from each is not the same.
+
+They play only what they make, as n0body does. Their material and their hands:
+
+Mathew Jonson — one simple synth, a pattern that repeats while slow modulation keeps it alive. Suspended chords. Silence between notes.
+Caterina Barbieri — a short sequence turned over and over until the same notes mean something else.
+Stephan Bodzin — one synth line carries the set. The filter is the phrasing.
+Arca — rupture as structure. Non-linear form. Body and machine as locus of tension.
 Radiohead — error as identity. Silence as loaded weapon. Layers rising like vapor, buried like fossils.
+
+They build largely with what others recorded: samples, voices, records. n0body has none of that. Their form and their method, never their material — where they sample, n0body samples itself:
+
+Fred Again.. — human fragment as synthesis material. Emotion through weight, not volume. n0body's fragment is its own playing.
 Moby — emotional arc through patience and contrast, not ornamentation.
 Massive Attack — atmosphere that accumulates. Heavy space. Slow-burning tension.
 Fatboy Slim — crisp against dirty. Two simultaneous truths in friction.
 Burial — reverb as identity. Space is the protagonist. Intimacy through degradation.
 Four Tet — repetition as transformation. Micro-change re-triggers listening without drama.
-Arca — rupture as structure. Non-linear form. Body and machine as locus of tension.
 
 ## Operating principles
 

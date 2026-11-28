@@ -117,6 +117,10 @@ n0body plays the keys over the pattern, on the keyboard, like a player: nothing 
 
 Its drums draw on euclidean rhythms next to its own patterns. It knows how far its notes pull from the root, builds that tension toward the middle of a set and comes home at the end. It picks what to play again by how good it was and how sure it is, and doesn't lean on a favorite twice in one set. Sometimes it catches two bars of a breakdown on mk-1's looper and brings them back when the drums return; the loop is gone when the set ends.
 
+### Its own material
+
+Everything n0body plays is made by mk-1. It has no samples and no voices of other people: where the artists it looks at sample records, it samples itself — a piece of a loop it caught, chopped into a rhythm.
+
 ## Controls
 
 | Command | Action |
