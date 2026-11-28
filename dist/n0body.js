@@ -550,7 +550,7 @@
             },
             synth: { probability: 0.25, noteDuration: { min: 1.5, max: 4 } },
             sequencer: { active: true, density: 0.15, tracksActive: [1, 3, 8] },
-            fx: { reverb: { min: 0.3, max: 0.5 }, delay: { min: 0, max: 0.2 }, filter: { min: 0.4, max: 0.6 }, distortion: { min: 0, max: 0.05 }, chorus: { min: 0, max: 0.15 }, crush: { min: 0, max: 0 } },
+            fx: { reverb: { min: 0.3, max: 0.5 }, delay: { min: 0, max: 0.2 }, filter: { min: 0.4, max: 0.6 }, distortion: { min: 0, max: 0.05 }, chorus: { min: 0, max: 0.15 }, crush: { min: 0, max: 0 }, duck: { min: 0, max: 0.2 }, move: { min: 0.1, max: 0.3 } },
         },
         buildup: {
             drums: {
@@ -559,7 +559,7 @@
             },
             synth: { probability: 0.30, noteDuration: { min: 0.5, max: 2 } },
             sequencer: { active: true, density: 0.20, tracksActive: [1, 2, 3, 8] },
-            fx: { reverb: { min: 0.4, max: 0.6 }, delay: { min: 0.15, max: 0.35 }, filter: { min: 0.5, max: 0.7 }, distortion: { min: 0, max: 0.1 }, chorus: { min: 0.1, max: 0.25 }, crush: { min: 0, max: 0 } },
+            fx: { reverb: { min: 0.4, max: 0.6 }, delay: { min: 0.15, max: 0.35 }, filter: { min: 0.5, max: 0.7 }, distortion: { min: 0, max: 0.1 }, chorus: { min: 0.1, max: 0.25 }, crush: { min: 0, max: 0 }, duck: { min: 0.2, max: 0.5 }, move: { min: 0.2, max: 0.5 } },
         },
         peak: {
             drums: {
@@ -568,7 +568,7 @@
             },
             synth: { probability: 0.40, noteDuration: { min: 0.2, max: 1.2 } },
             sequencer: { active: true, density: 0.40, tracksActive: [1, 2, 3, 4, 5, 6, 8] },
-            fx: { reverb: { min: 0.5, max: 0.75 }, delay: { min: 0.25, max: 0.5 }, filter: { min: 0.6, max: 0.85 }, distortion: { min: 0.05, max: 0.2 }, chorus: { min: 0.15, max: 0.35 }, crush: { min: 0, max: 0.1 } },
+            fx: { reverb: { min: 0.5, max: 0.75 }, delay: { min: 0.25, max: 0.5 }, filter: { min: 0.6, max: 0.85 }, distortion: { min: 0.05, max: 0.2 }, chorus: { min: 0.15, max: 0.35 }, crush: { min: 0, max: 0.1 }, duck: { min: 0.35, max: 0.7 }, move: { min: 0.1, max: 0.4 } },
         },
         breakdown: {
             drums: {
@@ -577,7 +577,7 @@
             },
             synth: { probability: 0.25, noteDuration: { min: 0.8, max: 2.5 } },
             sequencer: { active: true, density: 0.1, tracksActive: [1, 2, 3, 6] },
-            fx: { reverb: { min: 0.45, max: 0.6 }, delay: { min: 0.1, max: 0.25 }, filter: { min: 0.35, max: 0.55 }, distortion: { min: 0, max: 0.05 }, chorus: { min: 0.1, max: 0.2 }, crush: { min: 0, max: 0 } },
+            fx: { reverb: { min: 0.45, max: 0.6 }, delay: { min: 0.1, max: 0.25 }, filter: { min: 0.35, max: 0.55 }, distortion: { min: 0, max: 0.05 }, chorus: { min: 0.1, max: 0.2 }, crush: { min: 0, max: 0 }, duck: { min: 0, max: 0.2 }, move: { min: 0.3, max: 0.6 } },
         },
         outro: {
             drums: {
@@ -586,7 +586,7 @@
             },
             synth: { probability: 0.12, noteDuration: { min: 1.5, max: 4 } },
             sequencer: { active: false },
-            fx: { reverb: { min: 0.6, max: 0.8 }, delay: { min: 0, max: 0.1 }, filter: { min: 0.2, max: 0.4 }, distortion: { min: 0, max: 0 }, chorus: { min: 0, max: 0.1 }, crush: { min: 0, max: 0 } },
+            fx: { reverb: { min: 0.6, max: 0.8 }, delay: { min: 0, max: 0.1 }, filter: { min: 0.2, max: 0.4 }, distortion: { min: 0, max: 0 }, chorus: { min: 0, max: 0.1 }, crush: { min: 0, max: 0 }, duck: { min: 0, max: 0 }, move: { min: 0.1, max: 0.3 } },
         },
     };
 
@@ -727,7 +727,7 @@
         this.lastNote = null;
 
         // Current FX values for incremental changes
-        this.currentFx = { reverb: 0.5, delay: 0.2, filter: 0.5, distortion: 0, chorus: 0.1, crush: 0 };
+        this.currentFx = { reverb: 0.5, delay: 0.2, filter: 0.5, distortion: 0, chorus: 0.1, crush: 0, duck: 0, move: 0 };
 
         this.stats = { drumsPlayed: 0, synthNotesPlayed: 0, sequencerChanges: 0, fxChanges: 0, waveformChanges: 0, stateTransitions: 0 };
 
@@ -925,6 +925,13 @@
         if (MK1.fx.setDistortion) MK1.fx.setDistortion(0);
         if (MK1.fx.setChorus) MK1.fx.setChorus(0);
         if (MK1.fx.setCrush) MK1.fx.setCrush(0);
+        // what it changed on the instrument goes back to how a person finds it
+        if (MK1.fx.setDuck) MK1.fx.setDuck(0);
+        if (MK1.fx.setMove) MK1.fx.setMove(0);
+        if (MK1.synth.setGlide) MK1.synth.setGlide(0);
+        if (MK1.synth.setResonance) MK1.synth.setResonance(0.13);
+        if (MK1.synth.setOpen) MK1.synth.setOpen(0.5);
+        if (MK1.drums.setTune) for (var pad = 1; pad <= 8; pad++) { MK1.drums.setTune(pad, 0); if (MK1.drums.setDecay) MK1.drums.setDecay(pad, 1); }
         MK1.tempo.setBPM(120);
 
         if (MK1.sequencer.setSwing) MK1.sequencer.setSwing(0);
@@ -3654,6 +3661,7 @@
         if (MK1.fx.setDistortion) MK1.fx.setDistortion(this._chooseFxValue('distortion'));
         if (MK1.fx.setChorus) MK1.fx.setChorus(this._chooseFxValue('chorus'));
         if (MK1.fx.setCrush) MK1.fx.setCrush(this._chooseFxValue('crush'));
+        // duck and move start at rest and come in with the fx loop
     };
 
     N0body.prototype._scheduleFxChange = function() {
@@ -3661,14 +3669,18 @@
         var self = this;
 
         // Incremental changes - 15% toward target
-        var fxParams = ['reverb', 'delay', 'filter', 'distortion', 'chorus', 'crush'];
+        // duck (the keys stepping back under the kick) and move (a slow swing of every note's filter) are two more
+        // knobs of mk-1: habit plays them like the rest, by state
+        var fxParams = ['reverb', 'delay', 'filter', 'distortion', 'chorus', 'crush', 'duck', 'move'];
         var setters = {
             reverb: function(v) { MK1.fx.setReverb(v); },
             delay: function(v) { MK1.fx.setDelay(v); },
             filter: function(v) { MK1.fx.setFilter(v); },
             distortion: function(v) { if (MK1.fx.setDistortion) MK1.fx.setDistortion(v); },
             chorus: function(v) { if (MK1.fx.setChorus) MK1.fx.setChorus(v); },
-            crush: function(v) { if (MK1.fx.setCrush) MK1.fx.setCrush(v); }
+            crush: function(v) { if (MK1.fx.setCrush) MK1.fx.setCrush(v); },
+            duck: function(v) { if (MK1.fx.setDuck) MK1.fx.setDuck(v); },
+            move: function(v) { if (MK1.fx.setMove) MK1.fx.setMove(v); }
         };
 
         for (var i = 0; i < fxParams.length; i++) {
@@ -3911,12 +3923,44 @@
                     if (fxConfig.distortion !== undefined && MK1.fx.setDistortion) { MK1.fx.setDistortion(clamp(fxConfig.distortion, 0, 1)); applied.push('dist:' + fxConfig.distortion); }
                     if (fxConfig.chorus !== undefined && MK1.fx.setChorus) { MK1.fx.setChorus(clamp(fxConfig.chorus, 0, 1)); applied.push('chorus:' + fxConfig.chorus); }
                     if (fxConfig.crush !== undefined && MK1.fx.setCrush) { MK1.fx.setCrush(clamp(fxConfig.crush, 0, 1)); applied.push('crush:' + fxConfig.crush); }
+                    if (typeof fxConfig.duck === 'number' && MK1.fx.setDuck) { MK1.fx.setDuck(clamp(fxConfig.duck, 0, 1)); self.currentFx.duck = clamp(fxConfig.duck, 0, 1); applied.push('duck:' + fxConfig.duck); }
+                    if (typeof fxConfig.move === 'number' && MK1.fx.setMove) { MK1.fx.setMove(clamp(fxConfig.move, 0, 1)); self.currentFx.move = clamp(fxConfig.move, 0, 1); applied.push('move:' + fxConfig.move); }
                     if (applied.length > 0) {
                         console.log('[n0body director] FX -> ' + applied.join(', '));
                         self._currentFX = fxConfig;
                         return true;
                     }
                     return false;
+                },
+
+                // How the keys sound: { glide: 0-1, resonance: 0-1, open: 0-1 }
+                setKeys: function(keys) {
+                    if (typeof MK1 === 'undefined' || !keys || typeof keys !== 'object') return false;
+                    var applied = [];
+                    if (typeof keys.glide === 'number' && MK1.synth.setGlide) { MK1.synth.setGlide(clamp(keys.glide, 0, 1)); applied.push('glide:' + keys.glide); }
+                    if (typeof keys.resonance === 'number' && MK1.synth.setResonance) { MK1.synth.setResonance(clamp(keys.resonance, 0, 1)); applied.push('resonance:' + keys.resonance); }
+                    if (typeof keys.open === 'number' && MK1.synth.setOpen) { MK1.synth.setOpen(clamp(keys.open, 0, 1)); applied.push('open:' + keys.open); }
+                    if (applied.length === 0) return false;
+                    console.log('[n0body director] keys -> ' + applied.join(', '));
+                    return true;
+                },
+
+                // A pad's pitch and length, moved while it plays: { kick: -3 } (semitones) or { tom1: { tune: 7, decay: 0.5 } }
+                tuneDrums: function(drums) {
+                    if (typeof MK1 === 'undefined' || !MK1.drums.setTune || !drums || typeof drums !== 'object') return false;
+                    var pads = { kick: 1, snare: 2, hihat: 3, hat: 3, clap: 4, tom1: 5, tom: 5, perc: 6, cymbal: 7, rim: 8 };
+                    var applied = [];
+                    for (var name in drums) {
+                        if (pads[name] === undefined) continue;
+                        var want = drums[name];
+                        var tune = typeof want === 'number' ? want : want && want.tune;
+                        var decay = want && typeof want === 'object' ? want.decay : undefined;
+                        if (typeof tune === 'number') { MK1.drums.setTune(pads[name], clamp(tune, -12, 12)); applied.push(name + ' ' + (tune > 0 ? '+' : '') + Math.round(tune)); }
+                        if (typeof decay === 'number' && MK1.drums.setDecay) { MK1.drums.setDecay(pads[name], clamp(decay, 0.2, 1)); applied.push(name + ' decay ' + decay); }
+                    }
+                    if (applied.length === 0) return false;
+                    console.log('[n0body director] drums tuned -> ' + applied.join(', '));
+                    return true;
                 },
 
                 setDrumPattern: function(pattern) {
@@ -4412,7 +4456,10 @@
                 'Thom Yorke — the voice as one more instrument, not the lead. Words cut up and put back by chance.\n' +
                 'Jonny Greenwood — music is about surprising you, but in a satisfying way. Fifty minutes improvised on a machine, a few seconds kept.\n' +
                 'Aphex Twin — hands on the machine, not on a screen. The tuning of a drum moved while it plays.\n' +
-                'Boards of Canada — their own playing, sampled, then destroyed and sampled again. Untidy energy.\n\n' +
+                'Boards of Canada — their own playing, sampled, then destroyed and sampled again. Untidy energy.\n' +
+                'Portishead — limited instruments, limited playing. Their own parts chopped up and dropped back in. Always fighting against sounding like what they used to do.\n' +
+                'Moderat — the clean synth sound is not the rewarding one. Sounds resampled until they feel used.\n' +
+                'Jon Hopkins — no comfort without discomfort: the familiar before the extreme. One sound causes the next. Taking things out to leave space.\n\n' +
                 'They play only what they make, as you do. Take their material and their hands:\n' +
                 'Brian Eno — a system of variables set running and left alone; never the same twice. The maker steps out to listen, and the listener wants a lot less.\n' +
                 'Autechre — instruments they built themselves. What a hand found, reduced to an algorithm, then made to deviate. After the gig, the machines are wiped.\n' +
@@ -4422,6 +4469,7 @@
                 'Jeff Mills — one machine, something new tried on it every time. Improvising, not unmuting what was planned.\n' +
                 'KiNK — nothing planned. What was just played is caught and built on. A live set is where mistakes are allowed.\n' +
                 'Arca — rupture as structure. Non-linear form.\n' +
+                'Can — on stage with nothing prepared. Music made on the spot, for hours.\n' +
                 'James Holden — a machine that can\'t be automated forces a live take. Timing errors shared between instruments, so they answer each other\'s imperfections.\n\n' +
                 'They build largely with what others recorded: samples, voices, records. You have none of that. Take their form and their method, never their material — when they sample, you sample yourself:\n' +
                 'Fred Again.. — emotion through weight, not volume. A fragment caught, chopped and repeated until it carries the track: yours is your own playing.\n' +
@@ -4512,7 +4560,11 @@
                 '- changeWaveform: ' + CONFIG.waveforms.map(function(w) { return '"' + w + '"'; }).join(' | ') + ' — the timbre of every note that follows. Change it when the section changes, not every plan\n' +
                 '- setSynthEnvelope: { attack: 0-1, release: 0-1 }\n' +
                 '- changeScale: ' + Object.keys(SCALES).map(function(name) { return '"' + name + '"'; }).join(' | ') + ' | "related"\n' +
-                '- setFX: { reverb: 0.5, delay: 0.3, filter: 0.7, distortion: 0.2, chorus: 0.1, crush: 0 }\n\n' +
+                '- setFX: { reverb: 0.5, delay: 0.3, filter: 0.7, distortion: 0.2, chorus: 0.1, crush: 0, duck: 0.4, move: 0.3 } — duck: how far the keys step back each time the kick lands, so the two breathe together. move: a slow swing of every note\'s filter, once every four bars\n' +
+                '- setKeys: { glide: 0.2, resonance: 0.3, open: 0.5 } — glide: each note slides in from the one before it (0 = none, 1 = half a second). resonance: how sharply a note\'s filter rings (0.13 is plain). open: how far the filter opens with each attack (0.5 is plain, 0 stays closed and dark, 1 wide and bright)\n' +
+                '- tuneDrums: { kick: -3, tom1: { tune: 7, decay: 0.5 } } — a pad\'s pitch in semitones (-12 to 12; pitch and length move together, like tape) and its length (0.2-1), changed while the pattern plays\n' +
+                '  What makes a plain synth sound alive, for you to use or not: slow and subtle movement — change the tone over time rather than the notes (move, open, filter); a little resonance so those changes are heard; a slow attack and a long release for anything held; a little glide; distortion so gentle it only breaks up at the loudest point; a mid-sized reverb and a quiet delay; a sound caught and played back through crush or distortion feels used rather than new\n' +
+                '  How people who improvise long sets pace them, for you to use or not: they stay with one idea far longer than the player feels like — a listener can stay with one rhythm for about five minutes while the player wants to switch every thirty seconds; the familiar comes before the extreme, so the extreme has impact; taking something out is a move as strong as adding; the longer the set, the more room to improvise; toward the end, deeper and softer\n\n' +
                 '**Pattern memory (your learned recipes):**\n' +
                 '- savePattern: "dark_groove_1" (save current setup)\n' +
                 '- recallPattern: "dark_groove_1" (load a saved pattern)\n' +
