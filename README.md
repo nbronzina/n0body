@@ -113,6 +113,10 @@ When a set ends n0body decides by itself whether to keep it. A set it lets go st
 
 n0body plays the keys over the pattern, on the keyboard, like a player: nothing it plays is written into the sequencer. Every note is asked for at the exact moment the pattern reaches its step, so melody and rhythm share one clock and the swing, from the first note of a set to the last of the outro. It moves across the whole keyboard and changes its sound when a new part begins.
 
+### Rhythm, harmony, memory
+
+Its drums draw on euclidean rhythms next to its own patterns. It knows how far its notes pull from the root, builds that tension toward the middle of a set and comes home at the end. It picks what to play again by how good it was and how sure it is, and doesn't lean on a favorite twice in one set. Sometimes it catches two bars of a breakdown on mk-1's looper and brings them back when the drums return; the loop is gone when the set ends.
+
 ## Controls
 
 | Command | Action |

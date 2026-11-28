@@ -46,7 +46,42 @@
         return (FLATS[name] || name) + m[3];
     }
     // time (optional): an exact moment on mk-1's audio clock. The key is pressed then, and lights then
+    var NOTE_INDEX = { C: 0, 'C#': 1, D: 2, 'D#': 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, A: 9, 'A#': 10, B: 11 };
+    function midiOf(note) {
+        var m = typeof note === 'string' && mk1Note(note).match(/^([A-G]#?)(\d)$/);
+        return m ? 12 * (parseInt(m[2], 10) + 1) + NOTE_INDEX[m[1]] : null;
+    }
+    // How hard a pitch pulls against the root of the scale, by its distance in semitones (0 = home, 1 = as far as
+    // it gets): root and fifth rest, thirds lean, seconds and sevenths ask for more, the tritone and the minor
+    // second ask loudest. Read from the notes n0body asked for, never from the audio. A first guess: tune by ear
+    var PITCH_TENSION = [0, 0.9, 0.5, 0.25, 0.25, 0.35, 1, 0.1, 0.55, 0.45, 0.5, 0.8];
+    // where the tension of a part of the set is aimed: low at the edges, higher in the middle. A first guess
+    var TENSION_TARGET = { intro: 0.22, buildup: 0.38, peak: 0.4, breakdown: 0.28, outro: 0.15 };
+    // value 0–1: how far from home the notes are (three quarters) and how wide they leap (one quarter)
+    function tensionOf(notes, root) {
+        var pull = 0, weight = 0, leap = 0;
+        for (var i = 0; i < notes.length; i++) {
+            if (notes[i].m === null) return null;
+            pull += PITCH_TENSION[((notes[i].m - root) % 12 + 12) % 12] * notes[i].d;
+            weight += notes[i].d;
+            // an octave is the same note somewhere else: it doesn't count as a leap
+            var gap = i > 0 ? Math.abs(notes[i].m - notes[i - 1].m) : 0;
+            if (gap % 12 !== 0) leap += Math.min(12, gap);
+        }
+        if (!(weight > 0)) return null;
+        pull = pull / weight;
+        leap = notes.length > 1 ? leap / (notes.length - 1) / 12 : 0;
+        var last = ((notes[notes.length - 1].m - root) % 12 + 12) % 12;
+        return { value: 0.75 * pull + 0.25 * leap, pull: pull, leap: leap, last: last, home: last === 0 || last === 7, notes: notes.length };
+    }
+    // the last notes it played: pitch, when, how long. Numbers, to know where the harmony stands
+    var playedNotes = [];
     function playSynth(note, duration, velocity, time) {
+        var midi = midiOf(note);
+        if (midi !== null) {
+            playedNotes.push({ m: midi, at: Date.now(), d: duration > 0 ? duration : 0.2 });
+            if (playedNotes.length > 64) playedNotes.shift();
+        }
         if (typeof time === 'number') MK1.synth.play(mk1Note(note), duration, velocity === undefined ? 1 : velocity, time);
         else MK1.synth.play(mk1Note(note), duration, velocity);
     }
@@ -752,6 +787,13 @@
         this._keysRowActive = false;
         this._clockWaits = 0;
         this._phraseOn = false;
+        this._outroPlayed = false;
+        playedNotes.length = 0;
+        this._playedThisSet = {};
+        this._tensionByState = {};
+        this._tensionTick = 0;
+        this._loops = {};
+        this._loopBusy = false;
         this._phraseFromMind = false;
         this._phraseLast = [];
         this._phraseShown = 0;
@@ -811,6 +853,8 @@
         this._llmHoldUntil = 0;
         this._clearKeysRow();
         this._phraseOn = false;
+        // loops leave on the bar line: the outro is played, not replayed
+        this._dropLoops(false);
 
         this._transitionTo('outro');
 
@@ -846,6 +890,7 @@
         if (this._layerTimers) { this._layerTimers.forEach(function(id) { clearTimeout(id); }); this._layerTimers = []; }
 
         // Reset MK1
+        this._dropLoops(true);
         MK1.sequencer.stop();
         MK1.sequencer.clearAll();
         MK1.synth.stop();
@@ -875,7 +920,8 @@
 
         var elapsed = Date.now() - this.sessionStart;
         var heard = this._earSessionSummary();
-        var sessionReward = this._calculateSessionReward(heard);
+        var harmony = this._harmonySummary();
+        var sessionReward = this._calculateSessionReward(heard, harmony);
         // Under two minutes there is nothing to judge: the set counts, its choices don't move anything
         var judged = sessionReward !== null;
         console.log('n0body: session reward = ' + (judged ? sessionReward.toFixed(2) : 'too short to judge'));
@@ -929,6 +975,7 @@
             scaleChanges: this.scaleChangesThisSession || 0,
             interrupted: !!interrupted,
             heard: heard,
+            harmony: harmony,
             mind: !!(this.llm && this.llm.sessionMemory && this.llm.sessionMemory.length),
             seed: this._seed !== undefined ? this._seed : null,
         });
@@ -1922,7 +1969,7 @@
     };
 
     // ========== SESSION REWARD CALCULATION ==========
-    N0body.prototype._calculateSessionReward = function(heard) {
+    N0body.prototype._calculateSessionReward = function(heard, harmony) {
         var elapsed = (Date.now() - this.sessionStart) / 1000 / 60; // minutes
         if (elapsed < 2) return null;
 
@@ -1952,6 +1999,12 @@
             if (heard.pinned > 0.3) reward -= 0.3;
             // all weight or all air
             if (heard.low > 0.95 || heard.high > 0.6) reward -= 0.2;
+        }
+
+        // Harmony, from the notes it played: tension that grew toward the middle of the set and a last note at home
+        if (harmony) {
+            if (harmony.arc !== null) reward += harmony.arc > 0.05 ? 0.15 : harmony.arc < -0.05 ? -0.1 : 0;
+            if (harmony.endedHome) reward += 0.1;
         }
 
         // Its own plans, as they scored along the way
@@ -2131,6 +2184,152 @@
 
     N0body.prototype.getDecisionLog = function() { return readDecisionLog(); };
 
+    // Bayes-UCB over what n0body remembers, plus one arm for something it hasn't tried. Each remembered thing is
+    // worth its average reward plus the doubt left about it (wide after one play, narrow after many), minus what
+    // repeating it in the same set costs. The untried arm is worth the average of the rest plus the widest doubt,
+    // wider the less n0body has played. Returns an index into arms, or -1 for something new.
+    // It replaces a coin (explore or not) followed by a draw weighted by reward, which kept going back to whatever
+    // had scored well once and never asked how sure it was
+    N0body.prototype._pickUCB = function(arms, kind) {
+        if (!arms || arms.length === 0) return -1;
+        var doubt = 0.8;
+        var prior = arms.reduce(function(sum, a) { return sum + a.mean; }, 0) / arms.length;
+        var best = -1;
+        var bestScore = prior + doubt * (0.4 + this.getExplorationRate());
+        for (var i = 0; i < arms.length; i++) {
+            var again = this._playedThisSet[kind + ':' + arms[i].key] || 0;
+            var score = arms[i].mean + doubt / Math.sqrt((arms[i].count || 0) + 1) - 0.4 * again + rng() * 0.05;
+            if (score > bestScore) { bestScore = score; best = i; }
+        }
+        return best;
+    };
+
+    N0body.prototype._markPlayed = function(kind, key) {
+        if (!this._playedThisSet) this._playedThisSet = {};
+        this._playedThisSet[kind + ':' + key] = (this._playedThisSet[kind + ':' + key] || 0) + 1;
+    };
+
+    // Where the harmony stands, from the notes of the last seconds against the root of the scale.
+    // value 0–1: how far from home the notes are (three quarters) and how wide they leap (one quarter)
+    N0body.prototype._tension = function(windowMs) {
+        var since = Date.now() - (windowMs || 16000);
+        var notes = playedNotes.filter(function(n) { return n.at >= since; });
+        var root = this.currentScale ? midiOf(this.currentScale[0]) : null;
+        if (notes.length < 2 || root === null) return null;
+        return tensionOf(notes, root);
+    };
+
+    // How that tension fits the state, -1 to 1: low at the edges of a set, higher in the middle, home when it rests.
+    // The targets are a first guess, written without hearing a set
+    N0body.prototype._tensionScore = function(state) {
+        var t = this._tension();
+        if (!t) return null;
+        var target = TENSION_TARGET[state];
+        if (target === undefined) return null;
+        var score = 1 - Math.abs(t.value - target) / 0.2;
+        if (t.home && (state === 'intro' || state === 'breakdown' || state === 'outro')) score += 0.2;
+        return clamp(score, -1, 1);
+    };
+
+    // The harmony of the whole set: tension per state, whether it grew from the intro to the middle, and whether
+    // the last note was home (root or fifth)
+    N0body.prototype._harmonySummary = function() {
+        var by = {};
+        var seen = this._tensionByState || {};
+        for (var state in seen) if (seen[state].n > 0) by[state] = Math.round(seen[state].sum / seen[state].n * 100) / 100;
+        var middle = by.peak !== undefined ? by.peak : by.buildup;
+        var root = this.currentScale ? midiOf(this.currentScale[0]) : null;
+        var lastNote = playedNotes[playedNotes.length - 1];
+        var last = lastNote && root !== null ? ((lastNote.m - root) % 12 + 12) % 12 : null;
+        if (Object.keys(by).length === 0 && last === null) return null;
+        return {
+            byState: by,
+            arc: by.intro !== undefined && middle !== undefined ? Math.round((middle - by.intro) * 100) / 100 : null,
+            endedHome: last === 0 || last === 7,
+        };
+    };
+
+    // A note that rests: the root or the fifth of the scale, low
+    N0body.prototype._homeNote = function() {
+        var scale = this.currentScale || [];
+        var root = midiOf(scale[0]);
+        var home = scale.filter(function(n) { var d = ((midiOf(n) - root) % 12 + 12) % 12; return d === 0 || d === 7; });
+        return home.length ? randomFrom(home) : this._chooseSynthNote();
+    };
+
+    // ---- the looper: a few bars of what is sounding, caught to the sample between two bar lines, to bring back later.
+    // A loop lives in mk-1's memory for the length of the set and is cleared when the set ends: nothing is kept.
+    // It only fits the tempo it was caught at: a tempo change lets it go
+
+    // Catches bars of what is sounding into a slot, from the next bar line. Asynchronous: the loop is there when done
+    N0body.prototype._loopCapture = function(slot, bars) {
+        if (typeof MK1 === 'undefined' || !MK1.looper || !MK1.looper.capture || !this._clock()) return false;
+        if (this._loopBusy || this._bpmInterval) return false;
+        var self = this;
+        var bpm = this.currentBPM;
+        var state = this.currentState;
+        this._loopBusy = true;
+        delete this._loops[slot];
+        MK1.looper.capture(slot, bars).then(function(ok) {
+            self._loopBusy = false;
+            // the tempo moved while it was being caught, or the set ended: it no longer fits
+            if (ok && self.isPlaying && !self.isEnding && self.currentBPM === bpm && !self._bpmInterval) {
+                self._loops[slot] = { bpm: bpm, bars: bars, state: state, playing: false, stopAt: 0 };
+                console.log('n0body: caught a ' + bars + '-bar loop (' + slot + ', ' + state + ')');
+            } else if (ok) {
+                MK1.looper.clear(slot);
+            }
+        }, function() { self._loopBusy = false; });
+        return true;
+    };
+
+    // Brings a loop back on the next bar line, for a number of bars (0 = until it is stopped)
+    N0body.prototype._loopPlay = function(slot, bars) {
+        var loop = this._loops && this._loops[slot];
+        if (!loop || loop.bpm !== this.currentBPM || this._bpmInterval || !this._clock()) return false;
+        var at = this._nextTime([0]);
+        if (at === null) return false;
+        MK1.looper.play(slot, at);
+        loop.playing = true;
+        var barMs = 240000 / (this.currentBPM || 120);
+        loop.stopAt = bars > 0 ? Date.now() + (at - this._clock().now) * 1000 + (bars - 0.5) * barMs : 0;
+        console.log('n0body: loop ' + slot + ' back in' + (bars > 0 ? ' for ' + bars + ' bars' : ''));
+        return true;
+    };
+
+    // Takes a loop out on the next bar line
+    N0body.prototype._loopStop = function(slot) {
+        var loop = this._loops && this._loops[slot];
+        if (!loop || !loop.playing) return false;
+        loop.playing = false;
+        loop.stopAt = 0;
+        var at = this._beatTime([0]);
+        if (at !== null) MK1.looper.stop(slot, at); else MK1.looper.stop(slot);
+        return true;
+    };
+
+    N0body.prototype._loopTick = function() {
+        if (!this._loops) return;
+        for (var slot in this._loops) {
+            var loop = this._loops[slot];
+            if (loop.playing && loop.stopAt && Date.now() >= loop.stopAt) {
+                this._loopStop(slot);
+                console.log('n0body: loop ' + slot + ' out');
+            }
+        }
+    };
+
+    // Lets every loop go: at once when the tempo moves (they no longer fit), on the bar line when the set ends
+    N0body.prototype._dropLoops = function(now) {
+        if (!this._loops || typeof MK1 === 'undefined' || !MK1.looper) return;
+        for (var slot in this._loops) {
+            if (now) MK1.looper.stop(slot); else this._loopStop(slot);
+            if (now) MK1.looper.clear(slot);
+        }
+        if (now) this._loops = {};
+        if (this._loopTimer) { clearTimeout(this._loopTimer); this._loopTimer = null; }
+    };
+
     // While a pattern written by the mind is running, habit keeps its hands off the sequencer
     N0body.prototype._mindHolds = function() {
         return !!(this.llm && this.llm.enabled && this._llmHoldUntil && Date.now() < this._llmHoldUntil);
@@ -2195,6 +2394,17 @@
 
     N0body.prototype._tick = function() {
         if (!this.isPlaying) return;
+
+        // every five seconds: where the harmony stands, kept per state for the end of the set
+        if (++this._tensionTick % 25 === 0) {
+            var harmonyNow = this._tension();
+            if (harmonyNow) {
+                var kept = this._tensionByState[this.currentState] || (this._tensionByState[this.currentState] = { sum: 0, n: 0 });
+                kept.sum += harmonyNow.value;
+                kept.n++;
+            }
+        }
+        this._loopTick();
 
         // Apply pending director directives
         if (this.director) {
@@ -2299,6 +2509,20 @@
         }
         if (stateConf.sequencer.active || newState === 'outro') { if (!MK1.sequencer.isPlaying()) MK1.sequencer.start(); }
         else { if (MK1.sequencer.isPlaying()) MK1.sequencer.stop(); }
+
+        // The looper, by habit: a breakdown is caught once its phrase has settled (drums almost gone, the keys in front),
+        // and when the drums return it comes back under them for a few bars, then leaves on a bar line
+        if (this._loopTimer) { clearTimeout(this._loopTimer); this._loopTimer = null; }
+        var selfLoop = this;
+        if (newState === 'breakdown' && rng() < 0.5) {
+            this._loopTimer = setTimeout(function() {
+                selfLoop._loopTimer = null;
+                if (selfLoop.isPlaying && !selfLoop.isEnding && selfLoop.currentState === 'breakdown') selfLoop._loopCapture('A', 2);
+            }, 4 * 240000 / (this.currentBPM || 120));
+        } else if ((newState === 'buildup' || newState === 'peak') && this.previousState === 'breakdown' &&
+                   this._loops && this._loops.A && !this._loops.A.playing) {
+            this._loopPlay('A', randomFrom([4, 4, 8]));
+        }
 
         // a new part often comes with another sound
         if ((newState === 'buildup' || newState === 'peak' || newState === 'breakdown') && rng() < 0.5) this._changeWaveformNow();
@@ -2427,6 +2651,8 @@
 
     N0body.prototype._transitionBPM = function(from, to, duration) {
         var self = this;
+        // a loop only fits the tempo it was caught at
+        if (from !== to) this._dropLoops(true);
         var steps = 20;
         var stepDuration = duration / steps;
         var stepSize = (to - from) / steps;
@@ -2575,7 +2801,8 @@
                 }
                 this._clockWaits = 0;
                 // Intro: long textural notes — always play, spacing provides the sparseness
-                var introNote = shiftOctave(this._chooseSynthNote(), randomFrom([-1, 0, 0]));
+                // a set opens near home: half of the intro's notes are the root or the fifth
+                var introNote = shiftOctave(rng() < 0.5 ? this._homeNote() : this._chooseSynthNote(), randomFrom([-1, 0, 0]));
                 var introDuration = randomBetween(2, 5);
                 // played on the keys, on a beat of the pattern that is running
                 this._showKeys(introNote);
@@ -2589,9 +2816,12 @@
                 return;
             case 'outro':
                 // Outro: one long sustained note every 4-8 bars, fading
-                if (rng() < 0.15) {
+                // the first thing the outro does is come home; after that, a note now and then
+                if (!this._outroPlayed || rng() < 0.15) {
+                    this._outroPlayed = true;
                     // the drums are gone but the sequencer still counts: the last notes fall on its beats too
-                    var outroNote = shiftOctave(this._chooseSynthNote(), randomFrom([-1, -1, 0]));
+                    // the last notes come home: root or fifth
+                    var outroNote = shiftOctave(this._homeNote(), randomFrom([-1, -1, 0]));
                     this._showKeys(outroNote);
                     playSynth(outroNote, randomBetween(2, 5), randomBetween(0.45, 0.75), this._beatTime([0, 8]));
                     this.stats.synthNotesPlayed++;
@@ -2740,6 +2970,9 @@
             var reward = evaluateReward(recentActions, this.currentState, this.knowledge.rewardModel);
             var heard = this._earScore(this.currentState);
             if (heard !== null) reward = 0.5 * reward + 0.5 * heard;
+            // and how its notes sit against the root, for this part of the set
+            var fits = this._tensionScore(this.currentState);
+            if (fits !== null) reward = 0.8 * reward + 0.2 * fits;
             if (!this._phraseRewardsSession) this._phraseRewardsSession = [];
             this._phraseRewardsSession.push({ notes: phrase, context: this._phraseContext, reward: reward });
         }
@@ -2783,19 +3016,15 @@
         var memory = this.knowledge.phraseMemory[contextKey];
         var rejected = this.knowledge.phraseRejected || [];
 
-        if (memory && memory.length > 0 && rng() >= this.getExplorationRate()) {
-            // Weight by reward
-            var weights = {};
-            for (var i = 0; i < memory.length; i++) {
-                var pKey = memory[i].notes.map(function(n) { return n.note; }).join('-');
-                if (rejected.indexOf(pKey) === -1) {
-                    weights[i] = Math.max(0.1, memory[i].reward);
-                }
-            }
+        var phraseKeyOf = function(list) { return list.map(function(n) { return n.note; }).join('-'); };
+        if (memory && memory.length > 0) {
+            var known = memory.filter(function(p) { return rejected.indexOf(phraseKeyOf(p.notes)) === -1; });
+            var pick = this._pickUCB(known.map(function(p) {
+                return { mean: p.reward, count: p.count, key: contextKey + '|' + phraseKeyOf(p.notes) };
+            }), 'phrase');
 
-            if (Object.keys(weights).length > 0) {
-                var chosen = parseInt(weightedChoice(weights));
-                var learned = memory[chosen];
+            if (pick !== -1) {
+                var learned = known[pick];
 
                 // With experience, mutate favorite phrases
                 if (this.knowledge.sessionsPlayed > 15 && rng() < 0.3) {
@@ -2803,21 +3032,36 @@
                     console.log('n0body: mutated phrase (' + contextKey + ')');
                 } else {
                     notes = JSON.parse(JSON.stringify(learned.notes));
-                    console.log('n0body: recalled phrase (' + contextKey + ', reward: ' + learned.reward.toFixed(2) + ')');
+                    console.log('n0body: recalled phrase (' + contextKey + ', reward: ' + learned.reward.toFixed(2) + ', played ' + learned.count + 'x)');
                 }
             }
         }
 
         // Exploration — generate a new phrase
         if (!notes) {
-            var noteCount = randomIntBetween(2, 4);
-            notes = [];
-            for (var j = 0; j < noteCount; j++) {
-                notes.push({
-                    note: this._chooseSynthNote(),
-                    duration: randomBetween(stateConf.synth.noteDuration.min, stateConf.synth.noteDuration.max),
-                });
+            // three sketches, and the one whose pull against the root suits this part of the set is kept:
+            // closer to home at the edges, further out in the middle
+            var root = this.currentScale ? midiOf(this.currentScale[0]) : null;
+            var want = TENSION_TARGET[state];
+            var closest = Infinity;
+            var from = this.lastNote;
+            var endsOn = from;
+            for (var sketch = 0; sketch < 3; sketch++) {
+                this.lastNote = from;
+                var noteCount = randomIntBetween(2, 4);
+                var draft = [];
+                for (var j = 0; j < noteCount; j++) {
+                    draft.push({
+                        note: this._chooseSynthNote(),
+                        duration: randomBetween(stateConf.synth.noteDuration.min, stateConf.synth.noteDuration.max),
+                    });
+                }
+                var pull = root === null || want === undefined ? null : tensionOf(draft.map(function(n) { return { m: midiOf(n.note), d: n.duration }; }), root);
+                var off = pull ? Math.abs(pull.value - want) : 0;
+                if (off < closest) { closest = off; notes = draft; endsOn = this.lastNote; }
+                if (!pull) break;
             }
+            this.lastNote = endsOn;
 
             // Developing+: mutate the new phrase occasionally
             if (this.knowledge.sessionsPlayed > 30 && rng() < 0.3) {
@@ -2829,6 +3073,7 @@
         this._phraseIndex = 0;
         this._phraseRepeats = 0;
         this._phraseContext = contextKey;
+        this._markPlayed('phrase', contextKey + '|' + notes.map(function(n) { return n.note; }).join('-'));
 
         switch (state) {
             case 'buildup':   this._phraseMaxRepeats = randomIntBetween(2, 4); break;
@@ -2975,21 +3220,16 @@
             return rejected.indexOf(gKey) !== -1;
         }
 
-        // PHASE 1: Try learned grooves (exploitation)
+        // PHASE 1: what it remembers, chosen by how good it was and how sure it is (see _pickUCB)
         var memory = this.knowledge.grooveMemory[contextKey];
-        if (memory && memory.length > 0 && rng() >= this.getExplorationRate()) {
-            // Weight by reward — favorites get picked more
-            var weights = {};
-            for (var i = 0; i < memory.length; i++) {
-                var key = this._grooveKey(memory[i].pattern);
-                if (!isRejected(memory[i].pattern)) {
-                    weights[i] = Math.max(0.1, memory[i].reward);
-                }
-            }
+        if (memory && memory.length > 0) {
+            var known = memory.filter(function(g) { return !isRejected(g.pattern); });
+            var pick = this._pickUCB(known.map(function(g) {
+                return { mean: g.reward, count: g.count, key: contextKey + '|' + self._grooveKey(g.pattern) };
+            }), 'groove');
 
-            if (Object.keys(weights).length > 0) {
-                var chosen = weightedChoice(weights);
-                var learned = memory[parseInt(chosen)];
+            if (pick !== -1) {
+                var learned = known[pick];
 
                 // With experience, mutate favorites instead of playing verbatim
                 if (this.knowledge.sessionsPlayed > 15 && rng() < 0.3) {
@@ -2997,7 +3237,7 @@
                     console.log('n0body: playing mutated groove (' + contextKey + ')');
                 } else {
                     groove = learned.pattern;
-                    console.log('n0body: playing learned groove (' + contextKey + ', reward: ' + learned.reward.toFixed(2) + ')');
+                    console.log('n0body: playing learned groove (' + contextKey + ', reward: ' + learned.reward.toFixed(2) + ', played ' + learned.count + 'x)');
                 }
             }
         }
@@ -3022,6 +3262,7 @@
 
         // Apply the groove to the sequencer
         this._applyGrooveToSequencer(groove);
+        this._markPlayed('groove', contextKey + '|' + this._grooveKey(groove));
 
         // Track what we played for learning later
         this._currentGroove = groove;
@@ -3691,6 +3932,22 @@
                     return true;
                 },
 
+                // Catch bars of what is sounding (1-4), to bring back later with playLoop
+                captureLoop: function(bars) {
+                    if (bars && typeof bars === 'object') bars = bars.bars;
+                    return self._loopCapture('B', clamp(Math.round(bars) || 2, 1, 4));
+                },
+
+                // Bring the caught loop back on the next bar line, for a number of bars (1-16)
+                playLoop: function(bars) {
+                    if (bars && typeof bars === 'object') bars = bars.bars;
+                    return self._loopPlay('B', clamp(Math.round(bars) || 4, 1, 16));
+                },
+
+                stopLoop: function() {
+                    return self._loopStop('B');
+                },
+
                 setBPM: function(bpm) {
                     var targetBPM = clamp(bpm, self.config.tempo.bpm.min, self.config.tempo.bpm.max);
                     self._transitionBPM(self.currentBPM, targetBPM, 2000);
@@ -4055,6 +4312,8 @@
                 '- setDrumPattern: { kick: "X...x...x...x...", snare: "....x.......x...", hihat: "..x...x...x...x." } — 16 steps per track: X = accent, x = hit, . = rest. Tracks: kick, snare, hihat, clap, tom1, perc, cymbal, rim. A track you leave out keeps playing what it had; send "................" to silence it. Your pattern stays in the sequencer until your next plan: nothing else will overwrite it. A track can also be a euclidean rhythm, "E(hits,steps)" or "E(hits,steps,rotation)": the hits spread as evenly as the steps allow, e.g. kick "E(3,8)" (tresillo), hihat "E(5,8)" (cinquillo), rim "E(7,16,2)", perc "E(5,16,3)". Rotation moves the figure later; two tracks with different hit counts make a groove by themselves\n' +
                 '- setSwing: 0-100 (0 = straight; 50-60 is a clear shuffle)\n' +
                 '- setKeysPattern: {"1": "C3", "7": "Eb3", "11": "G3"} — a melody on the sequencer, step 1-16 → note. It loops in time with the drums until your next plan. Send {} to clear it\n' +
+ '- captureLoop: 1-4 — the looper catches that many bars of everything sounding, from the next bar line. Catch a moment worth hearing again (a breakdown melody, a groove before you strip it)\n' +
+                '- playLoop: 1-16 — brings your caught loop back on the next bar line for that many bars, under whatever plays now, then it leaves by itself. stopLoop: null takes it out sooner. A loop only fits the tempo it was caught at: setBPM lets it go\n' +
                 '- hitDrum: "kick" | "snare" | "hihat" | "clap" | "tom1" | "perc" | "cymbal" | "rim", or {"snare": 0.4} for a soft hit (0-1)\n' +
                 '- playSynthPhrase: ["C4", "E4", "G4"] (note names C2-C7; played once, on the eighth notes of the bar that is playing, up to 6 notes) or [{"note": "C4", "duration": 0.5}]\n' +
                 '- changeWaveform: ' + CONFIG.waveforms.map(function(w) { return '"' + w + '"'; }).join(' | ') + ' — the timbre of every note that follows. Change it when the section changes, not every plan\n' +
@@ -4190,6 +4449,8 @@
                         // what the plan sounded like counts as much as what was done
                         var heardScore = self._earScore(context.currentState);
                         if (heardScore !== null) prevReward = 0.5 * prevReward + 0.5 * heardScore;
+                        var harmonyScore = self._tensionScore(context.currentState);
+                        if (harmonyScore !== null) prevReward = 0.85 * prevReward + 0.15 * harmonyScore;
                         // Attach reward to previous decision
                         this.sessionMemory[this.sessionMemory.length - 1].outcomeReward = prevReward;
                     }
@@ -4573,6 +4834,21 @@
                     });
                     prompt += '(calibrated over ' + rm.calibrations + ' sessions)\n\n';
                 }
+
+                var harmony = self._tension();
+                if (harmony) {
+                    var DEGREE = ['the root', 'a minor second', 'the second', 'the minor third', 'the major third', 'the fourth', 'the tritone', 'the fifth', 'a minor sixth', 'the sixth', 'the minor seventh', 'the major seventh'];
+                    prompt += 'Harmony (from the notes played in the last 16 seconds, against the root ' + String(self.currentScale[0]).replace(/\d/, '') + '):\n';
+                    prompt += '- Tension: ' + harmony.value.toFixed(2) + ' of 1 (0 = at rest on root and fifth; higher = notes that pull away, wide leaps)\n';
+                    prompt += '- Last note: ' + DEGREE[harmony.last] + (harmony.home ? ' — at rest' : ' — unresolved') + '\n';
+                    var arcSoFar = Object.keys(self._tensionByState || {}).filter(function(st) { return self._tensionByState[st].n > 0; }).map(function(st) {
+                        return st + ' ' + (self._tensionByState[st].sum / self._tensionByState[st].n).toFixed(2);
+                    });
+                    if (arcSoFar.length > 1) prompt += '- This set so far: ' + arcSoFar.join(' → ') + '\n';
+                    prompt += 'Build tension toward a peak, come home to release it.\n\n';
+                }
+                var mindLoop = self._loops && self._loops.B;
+                if (mindLoop) prompt += 'Looper: you hold a ' + mindLoop.bars + '-bar loop caught in the ' + mindLoop.state + (mindLoop.playing ? ', playing now' : ', not playing') + '.\n\n';
 
                 var heard = self._listen();
                 var feedback = self._getMusicalFeedback();
