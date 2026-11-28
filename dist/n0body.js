@@ -568,28 +568,56 @@
     // Groove presets — hybrid palette
     // Each state has textural/experimental AND structural options
     // n0body learns which ones work for each mood
+    // A euclidean rhythm: k hits spread as evenly as n steps allow (Toussaint, 2005). Most of the rhythms people
+    // dance to are one of these: E(3,8) is the tresillo, E(5,8) the cinquillo, E(4,16) four on the floor.
+    // rot moves the whole figure later by that many steps. A figure shorter than the bar repeats to fill it
+    function euclid(k, n, rot) {
+        n = clamp(Math.round(n) || 16, 1, 16);
+        k = clamp(Math.round(k) || 0, 0, n);
+        rot = ((Math.round(rot) || 0) % n + n) % n;
+        var bar = [];
+        for (var i = 0; i < 16; i++) {
+            var at = (((i % n) - rot) % n + n) % n;
+            bar.push((at * k) % n < k ? 1 : 0);
+        }
+        return bar;
+    }
+    // a pattern by its name: one of the templates, or 'euclid_<hits>_<steps>[_<rotation>]'
+    function drumPattern(name) {
+        if (DRUM_PATTERNS[name]) return DRUM_PATTERNS[name];
+        var m = typeof name === 'string' && name.match(/^euclid_(\d+)_(\d+)(?:_(\d+))?$/);
+        return m ? euclid(+m[1], +m[2], +(m[3] || 0)) : null;
+    }
+
     var GROOVE_PRESETS = {
         intro: [
             { 1: 'kick_minimal', 3: 'hat_sparse' },                          // kick every 2 bars + hat texture
             { 1: 'kick_minimal', 8: 'rim_vinyl' },                           // kick + rim crackle
             { 1: 'kick_pulse', 3: 'hat_texture', 8: 'rim_ghost' },           // pulse + texture layers
+            { 1: 'kick_minimal', 6: 'euclid_3_16_3' },                       // three events spread over the bar
         ],
         buildup: [
             { 1: 'kick_minimal', 3: 'hat_sparse' },                          // space-first
             { 1: 'kick_burial', 3: 'hat_offbeat', 8: 'rim_ghost' },          // Burial feel
             { 1: 'kick_four', 2: 'snare_ghost', 3: 'hat_offbeat' },          // structural build
             { 1: 'kick_broken', 3: 'hat_shuffle' },                          // breakbeat build
+            { 1: 'euclid_3_8', 3: 'hat_offbeat' },                           // tresillo kick
+            { 1: 'kick_four', 3: 'euclid_5_8', 8: 'rim_ghost' },             // cinquillo hat over four
         ],
         peak: [
             { 1: 'kick_four', 2: 'snare_backbeat', 3: 'hat_eighth' },        // full structural
             { 1: 'kick_broken', 2: 'snare_erratic', 3: 'hat_shuffle', 6: 'perc_scatter' },  // Burial peak
             { 1: 'kick_burial', 2: 'snare_offbeat', 3: 'hat_texture', 8: 'rim_vinyl' },     // textural peak
             { 1: 'kick_stutter', 2: 'snare_backbeat', 3: 'hat_offbeat', 6: 'perc_accident' }, // rupture-ready
+            { 1: 'euclid_3_8', 2: 'snare_backbeat', 3: 'hat_eighth', 8: 'euclid_5_16_2' },    // tresillo under a straight hat
+            { 1: 'kick_four', 2: 'snare_backbeat', 3: 'euclid_7_16', 6: 'euclid_3_8_1' },     // four on the floor, odd hats
+            { 1: 'euclid_5_16', 2: 'snare_offbeat', 3: 'euclid_5_8' },                        // five against five
         ],
         breakdown: [
             { 1: 'kick_absent', 3: 'hat_texture' },                          // almost silence
             { 1: 'kick_pulse', 6: 'perc_accident' },                         // single events
             { 3: 'hat_sparse', 8: 'rim_ghost' },                             // no kick at all
+            { 1: 'kick_pulse', 8: 'euclid_3_16_2' },                         // an anchor and three rims
         ],
         outro: [
             { 1: 'kick_absent' },                                            // dissolving
@@ -3012,7 +3040,7 @@
         for (var track in groove) {
             if (!groove.hasOwnProperty(track)) continue;
             var patternName = groove[track];
-            var pattern = DRUM_PATTERNS[patternName];
+            var pattern = drumPattern(patternName);
             var trackNum = parseInt(track);
 
             // a groove the mind wrote is remembered by its steps: 'grok_kick_X...x...'
@@ -3027,7 +3055,8 @@
                 }
                 continue;
             }
-            if (!pattern) continue;
+            // a name that means nothing is silence, never whatever the track had before
+            if (!pattern) pattern = DRUM_PATTERNS.silent;
 
             for (var step = 0; step < 16; step++) {
                 MK1.sequencer.setStep(trackNum, step + 1, pattern[step] === 1);
@@ -3051,7 +3080,11 @@
                 var track = randomFrom(tracks);
                 var trackNum = parseInt(track);
                 var alternatives = this._getAlternativePatterns(trackNum);
-                if (alternatives.length > 0) {
+                var eu = typeof groove[track] === 'string' && groove[track].match(/^euclid_(\d+)_(\d+)(?:_(\d+))?$/);
+                if (eu && trackNum !== 1 && rng() < 0.5) {
+                    // the same figure, starting a step later: the oldest variation there is
+                    groove[track] = 'euclid_' + eu[1] + '_' + eu[2] + '_' + ((+(eu[3] || 0) + 1) % +eu[2]);
+                } else if (alternatives.length > 0) {
                     groove[track] = randomFrom(alternatives);
                 }
             } else if (roll < 0.7) {
@@ -3080,14 +3113,14 @@
     N0body.prototype._getAlternativePatterns = function(trackNum) {
         // mk-1 tracks: 1=kick, 2=snare, 3=hihat, 4=clap, 5=tom, 6=perc, 7=cymbal, 8=rim
         switch(trackNum) {
-            case 1: return ['kick_four', 'kick_minimal', 'kick_syncopated', 'kick_broken'];
-            case 2: return ['snare_backbeat', 'snare_offbeat', 'snare_sparse', 'silent'];
-            case 3: return ['hat_eighth', 'hat_sixteenth', 'hat_offbeat', 'hat_sparse'];
-            case 4: return ['snare_offbeat', 'perc_accent', 'silent'];
-            case 5: return ['perc_accent', 'rim_ghost', 'silent'];
-            case 6: return ['perc_accent', 'rim_ghost', 'silent'];
-            case 7: return ['hat_sparse', 'silent'];
-            case 8: return ['rim_ghost', 'perc_accent', 'silent'];
+            case 1: return ['kick_four', 'kick_minimal', 'kick_broken', 'kick_burial', 'kick_stutter', 'euclid_3_8', 'euclid_5_16', 'euclid_3_16'];
+            case 2: return ['snare_backbeat', 'snare_offbeat', 'snare_ghost', 'snare_erratic', 'euclid_2_16_4', 'euclid_3_16_4', 'silent'];
+            case 3: return ['hat_eighth', 'hat_offbeat', 'hat_sparse', 'hat_shuffle', 'hat_texture', 'euclid_5_8', 'euclid_7_16', 'euclid_9_16', 'euclid_11_16'];
+            case 4: return ['snare_offbeat', 'snare_ghost', 'euclid_2_16_4', 'silent'];
+            case 5: return ['perc_accident', 'rim_ghost', 'euclid_3_16_5', 'silent'];
+            case 6: return ['perc_accident', 'perc_scatter', 'rim_ghost', 'euclid_3_8_1', 'euclid_5_16_2', 'silent'];
+            case 7: return ['hat_sparse', 'perc_accident', 'silent'];
+            case 8: return ['rim_ghost', 'rim_vinyl', 'perc_scatter', 'euclid_3_8_2', 'euclid_5_16_3', 'euclid_7_16_1', 'silent'];
             default: return ['silent'];
         }
     };
@@ -3256,7 +3289,7 @@
             var tid = setTimeout(function() {
                 if (!self.isPlaying) return;
                 var patternName = groove[track];
-                var pattern = DRUM_PATTERNS[patternName];
+                var pattern = drumPattern(patternName);
                 if (!pattern) return;
                 var trackNum = parseInt(track);
                 for (var step = 0; step < 16; step++) {
@@ -3556,6 +3589,9 @@
                     for (var drum in pattern) {
                         if (tracks[drum] !== undefined) {
                             var steps = pattern[drum];
+                            // "E(3,8)" or "E(5,16,2)": hits, steps, rotation
+                            var asked = typeof steps === 'string' && steps.replace(/\s/g, '').match(/^[Ee]\((\d+),(\d+)(?:,(\d+))?\)$/);
+                            if (asked) steps = euclid(+asked[1], +asked[2], +(asked[3] || 0));
                             if (typeof steps === 'string') {
                                 // X is an accent, x a hit; anything else rests
                                 steps = steps.replace(/\s/g, '').split('').map(function(c) { return c === 'X' ? 2 : (c === 'x' || c === '1') ? 1 : 0; });
@@ -4016,7 +4052,7 @@
                 '- triggerMoment: "drop" | "breakdown" | "build" | "silence"\n\n' +
                 '**Direct MK-1 control:**\n' +
                 '- setBPM: ' + CONFIG.tempo.bpm.min + '-' + CONFIG.tempo.bpm.max + ' (exact tempo; anything outside is clipped)\n' +
-                '- setDrumPattern: { kick: "X...x...x...x...", snare: "....x.......x...", hihat: "..x...x...x...x." } — 16 steps per track: X = accent, x = hit, . = rest. Tracks: kick, snare, hihat, clap, tom1, perc, cymbal, rim. A track you leave out keeps playing what it had; send "................" to silence it. Your pattern stays in the sequencer until your next plan: nothing else will overwrite it\n' +
+                '- setDrumPattern: { kick: "X...x...x...x...", snare: "....x.......x...", hihat: "..x...x...x...x." } — 16 steps per track: X = accent, x = hit, . = rest. Tracks: kick, snare, hihat, clap, tom1, perc, cymbal, rim. A track you leave out keeps playing what it had; send "................" to silence it. Your pattern stays in the sequencer until your next plan: nothing else will overwrite it. A track can also be a euclidean rhythm, "E(hits,steps)" or "E(hits,steps,rotation)": the hits spread as evenly as the steps allow, e.g. kick "E(3,8)" (tresillo), hihat "E(5,8)" (cinquillo), rim "E(7,16,2)", perc "E(5,16,3)". Rotation moves the figure later; two tracks with different hit counts make a groove by themselves\n' +
                 '- setSwing: 0-100 (0 = straight; 50-60 is a clear shuffle)\n' +
                 '- setKeysPattern: {"1": "C3", "7": "Eb3", "11": "G3"} — a melody on the sequencer, step 1-16 → note. It loops in time with the drums until your next plan. Send {} to clear it\n' +
                 '- hitDrum: "kick" | "snare" | "hihat" | "clap" | "tom1" | "perc" | "cymbal" | "rim", or {"snare": 0.4} for a soft hit (0-1)\n' +
@@ -4503,7 +4539,8 @@
                     prompt += 'Your favorite grooves for ' + grooveCtx + ' (USE these in setDrumPattern):\n';
                     topGrooves.forEach(function(g) {
                         var tracks = Object.keys(g.pattern).map(function(t) {
-                            return 'track' + t + ':' + g.pattern[t];
+                            var eg = typeof g.pattern[t] === 'string' && g.pattern[t].match(/^euclid_(\d+)_(\d+)(?:_(\d+))?$/);
+                            return 'track' + t + ':' + (eg ? 'E(' + eg[1] + ',' + eg[2] + (eg[3] ? ',' + eg[3] : '') + ')' : g.pattern[t]);
                         }).join(', ');
                         prompt += '- [reward ' + g.reward.toFixed(1) + ', used ' + g.count + 'x] ' + tracks + '\n';
                     });

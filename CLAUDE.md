@@ -279,7 +279,7 @@ n0body communicates with mk-1 via the global `MK1` object:
 
 Drums are the skeleton of every set. The synth accompanies.
 
-### Groove Patterns (22 templates)
+### Groove Patterns (22 templates + euclidean rhythms)
 
 Patterns as complete units, not random steps. Hybrid palette:
 
@@ -287,6 +287,13 @@ Patterns as complete units, not random steps. Hybrid palette:
 - **Broken:** kick_burial, kick_stutter, snare_erratic (Burial/UK garage)
 - **Textural:** hat_texture, rim_vinyl, perc_accident (atmosphere)
 - **Absent:** kick_absent, kick_pulse (almost nothing)
+
+Next to the templates, euclidean rhythms (`euclid(k, n, rot)`: k hits spread as
+evenly as n steps allow; E(3,8) is the tresillo, E(5,8) the cinquillo). A
+pattern name can be `euclid_<hits>_<steps>[_<rotation>]` anywhere a template
+name goes: in the presets (one or more per state), in what a mutation can swap
+in, in groove memory. A mutation may also start a euclidean figure one step
+later. A name that means nothing is silence.
 
 Grooves change every 8–16 bars — rhythm stays stable while synth
 phrases change on top. A track the new groove doesn't use goes quiet (it used
@@ -487,7 +494,8 @@ The user prompt evolves with experience:
 
 High level: setMood, setEnergy, prepareTransition, triggerMoment.
 Hands on mk-1: setBPM (70–140), setDrumPattern (16 steps per track, X accent,
-x hit; a shorter figure repeats to fill the bar; tracks left out keep playing),
+x hit; a shorter figure repeats to fill the bar; tracks left out keep playing;
+a track can be `"E(3,8)"` or `"E(5,16,2)"`, a euclidean rhythm),
 setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
 eighth notes), changeWaveform, setSynthEnvelope, changeScale (any scale in
 SCALES), setFX. Memory: savePattern, recallPattern, ratePattern.
