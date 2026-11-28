@@ -267,6 +267,7 @@ n0body communicates with mk-1 via the global `MK1` object:
 - `MK1.utils.getHealth().currentTime` — the audio clock, read when looking a beat ahead
 - `MK1.sequencer.setSwing(0–1)` — back to 0 when a set ends
 - `MK1.master.listen(fn)` — see Listening
+- `MK1.looper.capture(slot, bars)` → Promise, `.play(slot, time)`, `.stop(slot, time)`, `.clear(slot)` — see The looper
 - `MK1.sequencer.clearAll()`
 - `MK1.fx.setReverb(v)` / `.setDelay(v)` / `.setFilter(v)` / `.setDistortion(v)` / `.setChorus(v)` / `.setCrush(v)` — all 0–1
 - `MK1.tempo.setBPM(bpm)` — 70–140
@@ -307,6 +308,18 @@ Copy → favor → mutate → reject lifecycle:
 - Newborn (1–10): plays presets as-is (imitation)
 - Learning (11–30): occasionally mutates presets
 - Developing (31+): prefers learned grooves, mutates often
+
+### Choosing what to play (Bayes-UCB)
+
+Grooves and phrases it remembers are chosen by `_pickUCB`: each is worth its
+average reward plus the doubt left about it (0.8 / √(plays + 1): wide after one
+play, narrow after many), minus 0.4 for each time it already played in this
+set. One more arm stands for something untried: the average of the rest plus
+the widest doubt, wider the less n0body has played (0.8 × (0.4 + exploration
+rate)). The best one wins; the untried arm means a preset or a new phrase.
+Until 2026-11-28 it was a coin (explore or not) and then a draw weighted by
+reward: whatever scored well once kept coming back, and nothing stopped a
+favorite from repeating all set. The numbers are a first guess.
 
 `knowledge.grooveMemory[state_mood]` stores grooves with reward scores.
 Grooves with reward < -0.3 after 3+ tries → `knowledge.grooveRejected`.
@@ -370,6 +383,45 @@ Nothing is played free, at either end of a set:
 - The outro keeps the sequencer running on an empty pattern: the drums are
   gone, the beat is still counted, and the last notes fall on it.
 Against an older mk-1 (no `timeOf`) the old timer path plays.
+
+### Harmony
+
+n0body knows where its harmony stands from the notes it asked for, never from
+the audio (`playedNotes`, `tensionOf`). Each pitch pulls against the root of
+the scale by its distance in semitones (`PITCH_TENSION`: root 0, fifth 0.1,
+thirds 0.25, fourth 0.35, second 0.5, tritone 1, minor second 0.9…); tension is
+that pull weighted by how long each note lasts (three quarters) plus how wide
+the leaps are (one quarter; an octave is not a leap). 0 is at rest.
+
+- `_tension()` — the last 16 seconds. Goes into every prompt with the last
+  note's degree (at rest on root or fifth, or unresolved) and the set so far.
+- `TENSION_TARGET` — where each part aims: intro 0.22, buildup 0.38, peak 0.4,
+  breakdown 0.28, outro 0.15. `_tensionScore(state)` is 15% of a plan's score
+  and 20% of a phrase's.
+- Habit aims too: a new phrase is the closest of three sketches to the target
+  of its part; half of the intro's notes and every note of the outro are the
+  root or the fifth (`_homeNote`), and the outro opens with one.
+- `_harmonySummary()` — per state, whether tension grew from the intro to the
+  middle (`arc`) and whether the last note was home. Small terms in the set's
+  reward (+0.15 / −0.1, +0.1) and stored with the set (`harmony`).
+All of it a first guess, written without hearing a set: tune by ear.
+
+### The looper
+
+n0body uses mk-1's looper to bring a moment back. `MK1.looper.capture(slot,
+bars)` catches whole bars between two bar lines, to the sample; `play` and
+`stop` happen on a bar line.
+- Habit (slot A): half of the breakdowns are caught, two bars, four bars in
+  (drums almost gone, the keys in front). When the drums return (buildup or
+  peak after that breakdown) the loop comes back under them for 4 or 8 bars
+  and leaves by itself.
+- The mind (slot B): `captureLoop` (1–4 bars), `playLoop` (1–16 bars),
+  `stopLoop`. Its prompt says whether it holds a loop.
+- A loop only fits the tempo it was caught at: any tempo change stops and
+  clears every loop (`_dropLoops`). Loops leave on the bar line when stop is
+  pressed and are cleared when the set ends.
+This is not an archive: a loop is a few bars in mk-1's memory during a set,
+gone with it. n0body never downloads or exports one.
 
 ### Phrase Learning
 
@@ -444,7 +496,7 @@ learned is touched.
   evolvedGuidelines: ["rule1", "rule2", ...],
   savedPatterns: { [name]: {drumPattern, fx, bpm, waveform, rating, timesUsed} },
 }
-sessionHistory entries also carry: heard, kept, why, decidedBy (mind | habit), interrupted, mind, seed
+sessionHistory entries also carry: heard, harmony, kept, why, decidedBy (mind | habit), interrupted, mind, seed
 ```
 
 ### Experience Levels
@@ -498,7 +550,8 @@ x hit; a shorter figure repeats to fill the bar; tracks left out keep playing;
 a track can be `"E(3,8)"` or `"E(5,16,2)"`, a euclidean rhythm),
 setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
 eighth notes), changeWaveform, setSynthEnvelope, changeScale (any scale in
-SCALES), setFX. Memory: savePattern, recallPattern, ratePattern.
+SCALES), setFX, captureLoop, playLoop, stopLoop. Memory: savePattern,
+recallPattern, ratePattern.
 
 The request asks for `response_format: json_object` and 2048 tokens. An action
 that throws costs that action, never the tick. The system prompt is built from
@@ -524,7 +577,7 @@ Groq sees: `[3:00] buildup/dark [score: 1.5 ★★] → "layers building..."`.
 ## What Not To Do
 
 - Do not archive session content. The decision log keeps decisions and measurements, never audio
-- Do not add recording or export
+- Do not add recording or export (the looper's few bars during a set are an instrument, cleared when the set ends)
 - Do not make n0body explain itself
 - Do not add onboarding or instructions
 - Do not assign AudioParam .value directly during playback
