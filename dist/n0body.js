@@ -166,7 +166,7 @@
 
         // Synth preferences (waveforms, attack, release)
         var synth = {
-            waveforms: { sine: 1.0, square: 1.0, saw: 1.0, triangle: 1.0, pulse: 1.0 },
+            waveforms: { sine: 1.0, square: 1.0, saw: 1.0, triangle: 1.0, pulse: 1.0, string: 1.0, voice: 1.0 },
             attack: { preferred: 0.1, variance: 0.1 },
             release: { preferred: 0.3, variance: 0.2 },
         };
@@ -429,7 +429,8 @@
     var CONFIG = {
         session: { transitionCheckInterval: 10 },
         tempo: { bpm: { min: 70, max: 140 } },
-        waveforms: ['sine', 'square', 'saw', 'triangle', 'pulse', 'noise', 'string', 'voice', 'vocoder'],
+        // vocoder is left out: it asks for the microphone on its first note, and that is a person's call
+        waveforms: ['sine', 'square', 'saw', 'triangle', 'pulse', 'noise', 'string', 'voice'],
         // Waveform change probability per minute by state (0 = never change)
         waveformChangeChance: {
             intro: 0,
@@ -698,6 +699,7 @@
         this._bootFromManifest();
 
         this._sessionClosed = false;
+        this._chanceClock = {};
         // as it was before this set, in case the set is not worth keeping
         this._before = JSON.stringify(this.knowledge);
         // what one set measured is not carried into the next
@@ -2304,6 +2306,19 @@
         this.previousState = this.currentState;
     };
 
+    // A chance "per minute" has to be measured against the time that really passed since it was last asked.
+    // It used to be divided by 600 as if every 100 ms tick asked; the tick is 200 ms and only about one in
+    // fifty gets here, so a 15% per minute change came once in many hours: the wave never changed
+    N0body.prototype._dueByChance = function(key, perMinute) {
+        if (!this._chanceClock) this._chanceClock = {};
+        var now = Date.now();
+        var last = this._chanceClock[key] || now;
+        this._chanceClock[key] = now;
+        // a state where it doesn't apply leaves a gap: don't let it all fall on the first ask
+        var seconds = Math.min(30, (now - last) / 1000);
+        return rng() < 1 - Math.exp(-perMinute * seconds / 60);
+    };
+
     // ========== MID-SESSION BPM CHANGES ==========
     N0body.prototype._maybeChangeBPM = function() {
         var state = this.currentState;
@@ -2314,8 +2329,7 @@
         // Minimum 30 seconds between BPM changes
         if (Date.now() - this.lastBPMChangeTime < 30000) return;
 
-        // Convert chance per minute to per-tick (tick is ~100ms)
-        if (rng() > chance / 600) return;
+        if (!this._dueByChance('bpm', chance)) return;
 
         var currentBPM = this.currentBPM;
 
@@ -2402,8 +2416,7 @@
         // Minimum 20 seconds between waveform changes
         if (Date.now() - (this.lastWaveformChangeTime || 0) < 20000) return;
 
-        // Convert chance per minute to per-tick (tick is ~100ms)
-        if (rng() > chance / 600) return;
+        if (!this._dueByChance('waveform', chance)) return;
 
         var currentWaveform = this.currentWaveform;
         var options = this.config.waveforms.filter(function(w) { return w !== currentWaveform; });
@@ -3914,7 +3927,7 @@
                 '- setKeysPattern: {"1": "C3", "7": "Eb3", "11": "G3"} — a melody on the sequencer, step 1-16 → note. It loops in time with the drums until your next plan. Send {} to clear it\n' +
                 '- hitDrum: "kick" | "snare" | "hihat" | "clap" | "tom1" | "perc" | "cymbal" | "rim", or {"snare": 0.4} for a soft hit (0-1)\n' +
                 '- playSynthPhrase: ["C4", "E4", "G4"] (note names C2-C7, played once on eighth notes) or [{"note": "C4", "duration": 0.5}]\n' +
-                '- changeWaveform: "sine" | "square" | "saw" | "triangle" | "pulse" | "noise" | "string" | "voice" | "vocoder"\n' +
+                '- changeWaveform: ' + CONFIG.waveforms.map(function(w) { return '"' + w + '"'; }).join(' | ') + ' — the timbre of every note that follows. Change it when the section changes, not every plan\n' +
                 '- setSynthEnvelope: { attack: 0-1, release: 0-1 }\n' +
                 '- changeScale: ' + Object.keys(SCALES).map(function(name) { return '"' + name + '"'; }).join(' | ') + ' | "related"\n' +
                 '- setFX: { reverb: 0.5, delay: 0.3, filter: 0.7, distortion: 0.2, chorus: 0.1, crush: 0 }\n\n' +
