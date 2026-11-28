@@ -928,6 +928,8 @@
         // what it changed on the instrument goes back to how a person finds it
         if (MK1.fx.setDuck) MK1.fx.setDuck(0);
         if (MK1.fx.setMove) MK1.fx.setMove(0);
+        MK1.synth.setAttack(0.02);
+        MK1.synth.setRelease(0.128);
         if (MK1.synth.setGlide) MK1.synth.setGlide(0);
         if (MK1.synth.setResonance) MK1.synth.setResonance(0.13);
         if (MK1.synth.setOpen) MK1.synth.setOpen(0.5);
@@ -3933,6 +3935,23 @@
                     return false;
                 },
 
+                // One of mk-1's sounds, by name: a wave and a position for the keys' sliders, set together
+                setSound: function(name) {
+                    if (typeof MK1 === 'undefined' || !MK1.synth.setSound || typeof name !== 'string') return false;
+                    if (!MK1.synth.setSound(name)) return false;
+                    var now = MK1.synth.getSound ? MK1.synth.getSound() : null;
+                    // the wave it brought is the wave n0body is on, and the fx loop carries on from where it left duck and move
+                    if (now) {
+                        var waves = { sawtooth: 'saw', formant: 'voice' };
+                        self.currentWaveform = waves[now.wave] || now.wave;
+                        self.currentFx.duck = now.duck / 100;
+                        self.currentFx.move = now.move / 100;
+                    }
+                    self.lastWaveformChangeTime = Date.now();
+                    console.log('[n0body director] sound -> ' + name);
+                    return true;
+                },
+
                 // How the keys sound: { glide: 0-1, resonance: 0-1, open: 0-1 }
                 setKeys: function(keys) {
                     if (typeof MK1 === 'undefined' || !keys || typeof keys !== 'object') return false;
@@ -4561,6 +4580,7 @@
                 '- setSynthEnvelope: { attack: 0-1, release: 0-1 }\n' +
                 '- changeScale: ' + Object.keys(SCALES).map(function(name) { return '"' + name + '"'; }).join(' | ') + ' | "related"\n' +
                 '- setFX: { reverb: 0.5, delay: 0.3, filter: 0.7, distortion: 0.2, chorus: 0.1, crush: 0, duck: 0.4, move: 0.3 } — duck: how far the keys step back each time the kick lands, so the two breathe together. move: a slow swing of every note\'s filter, once every four bars\n' +
+                '- setSound: "pad" | "keys" | "bass" | "sub" | "lead" | "pluck" | "voice" | "air" — one of mk-1\'s sounds: a wave and the keys\' settings (attack, release, glide, resonance, open, move, duck) set together. A starting point: change any part of it afterwards with changeWaveform, setSynthEnvelope, setKeys or setFX. pad is slow and wide, keys short and clear, bass and sub low, lead slides between notes, pluck is a string, voice is the nearest thing you have to a voice, air is noise that breathes\n' +
                 '- setKeys: { glide: 0.2, resonance: 0.3, open: 0.5 } — glide: each note slides in from the one before it (0 = none, 1 = half a second). resonance: how sharply a note\'s filter rings (0.13 is plain). open: how far the filter opens with each attack (0.5 is plain, 0 stays closed and dark, 1 wide and bright)\n' +
                 '- tuneDrums: { kick: -3, tom1: { tune: 7, decay: 0.5 } } — a pad\'s pitch in semitones (-12 to 12; pitch and length move together, like tape) and its length (0.2-1), changed while the pattern plays\n' +
                 '  What makes a plain synth sound alive, for you to use or not: slow and subtle movement — change the tone over time rather than the notes (move, open, filter); a little resonance so those changes are heard; a slow attack and a long release for anything held; a little glide; distortion so gentle it only breaks up at the loudest point; a mid-sized reverb and a quiet delay; a sound caught and played back through crush or distortion feels used rather than new\n' +
