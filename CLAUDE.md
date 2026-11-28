@@ -253,16 +253,18 @@ No hard time limit — sessions run as long as they're healthy.
 
 n0body communicates with mk-1 via the global `MK1` object:
 
-- `MK1.drums.hit(pad, velocity)` — pads 1–8, velocity 0–1 optional
-- `MK1.synth.play(note, duration)` — note string like 'C3', duration in seconds. mk-1 only knows sharps: every note goes through `mk1Note()` ('Eb3' → 'D#3'). Before that, the flats of the minor scales were dropped in silence
+- `MK1.drums.hit(pad, velocity, time)` — pads 1–8, velocity 0–1 optional, time optional (audio clock)
+- `MK1.sequencer.timeOf(step)` / `.stepLength()` — when the running sequencer next reaches a step (swing included), and how long a step is: what lets n0body play over the pattern, in time
+- `MK1.synth.setOctave(2–6)` — moves the keys on screen to where n0body is playing
+- `MK1.synth.play(note, duration, velocity, time)` — note string like 'C3', duration in seconds; time (optional) an exact moment on the audio clock. mk-1 only knows sharps: every note goes through `mk1Note()` ('Eb3' → 'D#3'). Before that, the flats of the minor scales were dropped in silence
 - `MK1.synth.setWaveform(type)` — sine, square, saw, triangle, pulse, noise, string, voice, vocoder
 - `MK1.synth.setAttack(v)` / `.setRelease(v)` — 0–1
 - `MK1.synth.stop()`
 - `MK1.sequencer.start()` / `.stop()` / `.isPlaying()`
 - `MK1.sequencer.setStep(track, step, active)` — tracks 1–8, steps 1–16
 - `MK1.sequencer.setAccent(track, step, true)` — the X of a pattern the mind writes
-- `MK1.sequencer.setNote(step, note, steps)` — the keys row: habit's phrases, the mind's looped melody and every one-shot note; steps = how long the note is held (up to 64: a note may ring past its bar)
-- `MK1.utils.getState().currentStep` — read once per one-shot note, to write it ahead of the playhead
+- `MK1.sequencer.setNote(step, note, steps)` — the keys row: only the mind's looped melody (`setKeysPattern`)
+- `MK1.utils.getHealth().currentTime` — the audio clock, read when looking a beat ahead
 - `MK1.sequencer.setSwing(0–1)` — back to 0 when a set ends
 - `MK1.master.listen(fn)` — see Listening
 - `MK1.sequencer.clearAll()`
@@ -287,7 +289,8 @@ Patterns as complete units, not random steps. Hybrid palette:
 - **Absent:** kick_absent, kick_pulse (almost nothing)
 
 Grooves change every 8–16 bars — rhythm stays stable while synth
-phrases change on top. Intentional mute (15% chance): clear all
+phrases change on top. A track the new groove doesn't use goes quiet (it used
+to stay on from the groove before). Intentional mute (15% chance): clear all
 tracks for 2–8 beats, then restore. The silence is tension; the
 return is impact.
 
@@ -320,13 +323,20 @@ Like a real arrangement: ~50% of the set has melody, ~50% is drums only.
 Generate a 2–4 note phrase using stepwise motion. Repeat for 2–8 bars.
 Then generate a new phrase. Like melodic techno: 1-bar melody in loop.
 
-### One clock
+### Over the pattern
 
-In buildup, peak and breakdown the phrase is written on mk-1's keys row
-(`_placePhrase`), so it runs on the sequencer's scheduler with the drums and
-their swing. Before, the notes were fired from a timer of n0body's own, with
-±50 ms of humanizing and a random offset: keys and patterns drifted apart.
-The timer still wakes once a bar, only to decide (`_phraseBar`).
+n0body plays the keys the way a player does: on the keyboard, over the pattern
+that is running, never written into it. Each note is asked for a little ahead
+with the exact moment the sequencer reaches its step
+(`MK1.sequencer.timeOf(step)` → `MK1.synth.play(note, duration, velocity, time)`),
+so it is in time with the drums and their swing, and the key lights on screen
+when it sounds. Until 2026-11-28 habit wrote its phrases on mk-1's keys row;
+that was the wrong way round. The keys row now belongs to the mind alone
+(`setKeysPattern`), and is given back when its hold ends.
+
+A timer wakes on every beat only to look ahead (`_phraseBeat`); it is never the
+clock of a note. Each note of the phrase is played once per bar, with a weight
+of its own (velocity 0.7–1) and a few milliseconds either way (±12 ms): a hand.
 
 Where the notes fall is chosen against the kick that is playing
 (`_chooseKeySteps`):
@@ -337,19 +347,22 @@ Where the notes fall is chosen against the kick that is playing
 
 Each note is held as long as it was written, never over the next one. In a
 buildup the phrase arrives in pieces, a note every two bars.
-A keys row written by the mind (`setKeysPattern`) replaces habit's until the
-mind's hold ends. Without `setNote` (an older mk-1) the old timer path plays.
 
-Notes played once are in time too (`_oneShot`): the note is written on the
-keys row a few steps ahead of where the sequencer is and taken off after it
-has sounded, putting back whatever loops on that step (`_row` mirrors it). The
-timer only removes the note; the sequencer plays it.
+The whole keyboard: each phrase picks a register (`_phraseOctave`; buildup home
+or one up, peak one down to one up, breakdown home or up; intro and outro low),
+and the keys on screen follow it (`MK1.synth.setOctave`, `_showKeys`).
+
+Nothing is played free, at either end of a set:
+- The first note of a set waits until the sequencer runs and falls on a beat.
+  Nothing sounds before that (the kick that used to confirm the audio is gone).
 - The long notes of the intro start on a beat of the pattern.
-- A phrase from the mind (`playSynthPhrase`) lands on the eighths of the bar
-  that is playing, up to 6 notes, and habit's loop steps aside for it.
-Two things stay free on purpose: the very first note of a set, struck with the
-opening kick before the sequencer runs, and the outro, where the sequencer is
-stopped and there is no pattern left to be out of time with.
+- A phrase from the mind (`playSynthPhrase`) starts on the next eighth, each
+  note at its exact moment; habit's phrase steps aside for it.
+- Loose drum hits (habit's, the crash on a transition, the mind's `hitDrum`,
+  the drop) go through `_hitInTime`: the next sixteenth, or the next beat.
+- The outro keeps the sequencer running on an empty pattern: the drums are
+  gone, the beat is still counted, and the last notes fall on it.
+Against an older mk-1 (no `timeOf`) the old timer path plays.
 
 ### Phrase Learning
 
@@ -358,7 +371,8 @@ Phrases scored at end of each repetition cycle. Copy → favor → mutate → re
 
 ### Timbre
 
-The waveform is chosen at start and changes mid-set by chance per minute
+The waveform is chosen at start, changes half of the times a new part begins
+(entering buildup, peak or breakdown) and mid-part by chance per minute
 (buildup 15%, peak 5%, breakdown 15%; never in intro or outro, 20 s apart at
 least). `_dueByChance` measures that chance against the time that really
 passed. Until 4.0 it was divided as if every tick asked, and the wave changed
