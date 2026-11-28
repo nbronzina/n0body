@@ -788,7 +788,6 @@
         this._clockWaits = 0;
         this._phraseOn = false;
         this._outroPlayed = false;
-        this._waveHoldUntil = 0;
         playedNotes.length = 0;
         this._playedThisSet = {};
         this._tensionByState = {};
@@ -852,7 +851,6 @@
         if (this._planTimeouts) { this._planTimeouts.forEach(function(id) { clearTimeout(id); }); this._planTimeouts = []; }
         if (this.director) this.director.pendingDirectives = [];
         this._llmHoldUntil = 0;
-        this._waveHoldUntil = 0;
         this._clearKeysRow();
         this._phraseOn = false;
         // loops leave on the bar line: the outro is played, not replayed
@@ -1075,9 +1073,6 @@
         var maxDur = Math.max(stateConfig.minDuration + 1, learnedDuration);
 
         // Check for director-forced next state
-        // asked to go where it already is: there is nothing to cross, and crossing anyway replayed the whole
-        // transition (new sound, a rupture, a new groove) in the middle of a part
-        if (this._forcedNextState === this.currentState) this._forcedNextState = null;
         if (this._forcedNextState && timeInState >= minDur * 0.5) {
             var forcedState = this._forcedNextState;
             this._forcedNextState = null;
@@ -2699,9 +2694,7 @@
     };
 
     N0body.prototype._changeWaveformNow = function() {
-        if (Date.now() - (this.lastWaveformChangeTime || 0) < 45000) return;
-        // the mind chose this sound: it stays until its next plan has had time to arrive
-        if (this.llm && this.llm.enabled && this._waveHoldUntil && Date.now() < this._waveHoldUntil) return;
+        if (Date.now() - (this.lastWaveformChangeTime || 0) < 20000) return;
         var currentWaveform = this.currentWaveform;
         var options = this.config.waveforms.filter(function(w) { return w !== currentWaveform; });
 
@@ -3692,9 +3685,7 @@
                 },
 
                 prepareTransition: function(targetState) {
-                    // the outro is the end of the set, and ending is whoever presses stop's call: asked for mid-set it left n0body
-                    // sitting in an empty outro with no way back, planning on top of nothing
-                    var validStates = ['intro', 'buildup', 'peak', 'breakdown'];
+                    var validStates = ['intro', 'buildup', 'peak', 'breakdown', 'outro'];
                     if (validStates.indexOf(targetState) !== -1) {
                         self._forcedNextState = targetState;
                         console.log('[n0body director] preparing transition to ' + targetState);
@@ -3704,9 +3695,8 @@
                 },
 
                 forceTransition: function(targetState) {
-                    var validStates = ['intro', 'buildup', 'peak', 'breakdown'];
+                    var validStates = ['intro', 'buildup', 'peak', 'breakdown', 'outro'];
                     if (validStates.indexOf(targetState) !== -1 && self.isPlaying) {
-                        if (targetState === self.currentState) return true;
                         self._transitionTo(targetState);
                         console.log('[n0body director] forced transition to ' + targetState);
                         return true;
@@ -3741,8 +3731,6 @@
                         if (typeof MK1 !== 'undefined') {
                             MK1.synth.setWaveform(waveform);
                         }
-                        self.lastWaveformChangeTime = Date.now();
-                        self._waveHoldUntil = Date.now() + ((self.llm && self.llm.consultInterval) || 180000) + 30000;
                         console.log('[n0body director] waveform -> ' + waveform);
                         return true;
                     }
@@ -4281,7 +4269,7 @@
                 '**Transitions:**\n' +
                 '- Never jump from intro directly to peak\n' +
                 '- Breakdown after peak to breathe\n' +
-                '- You don\'t know when the set will end: never plan a farewell, plan the next part\n\n' +
+                '- Gradual outro, don\'t cut abruptly\n\n' +
                 '## HOW YOU THINK\n\n' +
                 'You think in narrative arcs. A 10-minute session is a story:\n' +
                 '- Where did we come from?\n' +
@@ -4317,7 +4305,7 @@
                 '**High-level control:**\n' +
                 '- setMood: "dark" | "neutral" | "bright"\n' +
                 '- setEnergy: 0-100\n' +
-                '- prepareTransition: "buildup" | "peak" | "breakdown" — you never end the set: it ends when stop is pressed, and the outro is played for you then. To wind down, go to a breakdown and lower the energy; sets can last a long time, so keep shaping new parts\n' +
+                '- prepareTransition: "buildup" | "peak" | "breakdown" | "outro"\n' +
                 '- triggerMoment: "drop" | "breakdown" | "build" | "silence"\n\n' +
                 '**Direct MK-1 control:**\n' +
                 '- setBPM: ' + CONFIG.tempo.bpm.min + '-' + CONFIG.tempo.bpm.max + ' (exact tempo; anything outside is clipped)\n' +
