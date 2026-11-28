@@ -79,6 +79,16 @@
         }
     }
 
+    function isPlain(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+    function fillMissing(target, defaults, depth) {
+        for (var key in defaults) {
+            if (!defaults.hasOwnProperty(key)) continue;
+            if (target[key] === undefined || target[key] === null) target[key] = defaults[key];
+            else if (depth > 1 && isPlain(target[key]) && isPlain(defaults[key])) fillMissing(target[key], defaults[key], depth - 1);
+        }
+        return target;
+    }
+
     function loadKnowledge() {
         try {
             var data = localStorage.getItem(STORAGE_KEY);
@@ -86,6 +96,9 @@
                 var knowledge = JSON.parse(data);
                 // Migrate old knowledge structure
                 knowledge = migrateKnowledge(knowledge);
+                // Knowledge saved by an earlier build of 3.2 lacks whatever was added since (grooves,
+                // phrases, the reward model): fill what is missing, touch nothing that is there
+                fillMissing(knowledge, initKnowledge(), 2);
                 console.log('n0body: knowledge loaded (' + knowledge.sessionsPlayed + ' sessions)');
                 return knowledge;
             }
