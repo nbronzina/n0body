@@ -162,6 +162,8 @@ src/ files (except session-supervisor.js) are legacy — do not edit.
 
 intro → buildup → peak → breakdown → outro
 Transitions are probabilistic. Outro only on stop.
+A transition to the state it is already in is ignored (the mind asking for
+peak during a peak used to replay the whole transition).
 
 ### State Durations
 
@@ -432,8 +434,9 @@ Phrases scored at end of each repetition cycle. Copy → favor → mutate → re
 
 The waveform is chosen at start, changes half of the times a new part begins
 (entering buildup, peak or breakdown) and mid-part by chance per minute
-(buildup 15%, peak 5%, breakdown 15%; never in intro or outro, 20 s apart at
-least). `_dueByChance` measures that chance against the time that really
+(buildup 15%, peak 5%, breakdown 15%; never in intro or outro, 45 s apart at
+least). A sound the mind chose (`changeWaveform`) stays until its next plan has
+had time to arrive (`_waveHoldUntil`): habit used to change it seconds later. `_dueByChance` measures that chance against the time that really
 passed. Until 4.0 it was divided as if every tick asked, and the wave changed
 about once in eleven hours: a whole set on one timbre. The same fix applies to
 the mid-set tempo drift (10–15% per minute, 1–4 bpm).
