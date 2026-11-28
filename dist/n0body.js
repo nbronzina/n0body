@@ -933,6 +933,7 @@
         if (MK1.synth.setGlide) MK1.synth.setGlide(0);
         if (MK1.synth.setResonance) MK1.synth.setResonance(0.13);
         if (MK1.synth.setOpen) MK1.synth.setOpen(0.5);
+        if (MK1.drums.setKit) MK1.drums.setKit('plain');
         if (MK1.drums.setTune) for (var pad = 1; pad <= 8; pad++) { MK1.drums.setTune(pad, 0); if (MK1.drums.setDecay) MK1.drums.setDecay(pad, 1); }
         MK1.tempo.setBPM(120);
 
@@ -3964,6 +3965,14 @@
                     return true;
                 },
 
+                // One of mk-1's kits by name: the eight pads retuned together. 'plain' is every pad as it comes
+                setKit: function(name) {
+                    if (typeof MK1 === 'undefined' || !MK1.drums.setKit || typeof name !== 'string') return false;
+                    if (!MK1.drums.setKit(name)) return false;
+                    console.log('[n0body director] kit -> ' + name);
+                    return true;
+                },
+
                 // A pad's pitch and length, moved while it plays: { kick: -3 } (semitones) or { tom1: { tune: 7, decay: 0.5 } }
                 tuneDrums: function(drums) {
                     if (typeof MK1 === 'undefined' || !MK1.drums.setTune || !drums || typeof drums !== 'object') return false;
@@ -4582,6 +4591,7 @@
                 '- setFX: { reverb: 0.5, delay: 0.3, filter: 0.7, distortion: 0.2, chorus: 0.1, crush: 0, duck: 0.4, move: 0.3 } — duck: how far the keys step back each time the kick lands, so the two breathe together. move: a slow swing of every note\'s filter, once every four bars\n' +
                 '- setSound: "pad" | "keys" | "bass" | "sub" | "lead" | "pluck" | "voice" | "air" — one of mk-1\'s sounds: a wave and the keys\' settings (attack, release, glide, resonance, open, move, duck) set together. A starting point: change any part of it afterwards with changeWaveform, setSynthEnvelope, setKeys or setFX. pad is slow and wide, keys short and clear, bass and sub low, lead slides between notes, pluck is a string, voice is the nearest thing you have to a voice, air is noise that breathes\n' +
                 '- setKeys: { glide: 0.2, resonance: 0.3, open: 0.5 } — glide: each note slides in from the one before it (0 = none, 1 = half a second). resonance: how sharply a note\'s filter rings (0.13 is plain). open: how far the filter opens with each attack (0.5 is plain, 0 stays closed and dark, 1 wide and bright)\n' +
+                '- setKit: "tight" | "low" | "high" | "odd" | "plain" — the eight pads retuned together. tight is short and dry, low is everything pitched down and long, high is pitched up and shorter, odd detunes each pad its own way, plain is the kit as it comes. tuneDrums changes single pads afterwards\n' +
                 '- tuneDrums: { kick: -3, tom1: { tune: 7, decay: 0.5 } } — a pad\'s pitch in semitones (-12 to 12; pitch and length move together, like tape) and its length (0.2-1), changed while the pattern plays\n' +
                 '  What makes a plain synth sound alive, for you to use or not: slow and subtle movement — change the tone over time rather than the notes (move, open, filter); a little resonance so those changes are heard; a slow attack and a long release for anything held; a little glide; distortion so gentle it only breaks up at the loudest point; a mid-sized reverb and a quiet delay; a sound caught and played back through crush or distortion feels used rather than new\n' +
                 '  How people who improvise long sets pace them, for you to use or not: they stay with one idea far longer than the player feels like — a listener can stay with one rhythm for about five minutes while the player wants to switch every thirty seconds; the familiar comes before the extreme, so the extreme has impact; taking something out is a move as strong as adding; the longer the set, the more room to improvise; toward the end, deeper and softer\n\n' +
