@@ -345,6 +345,17 @@ mind's hold ends. Without `setNote` (an older mk-1) the old timer path plays.
 Same lifecycle as grooves: `knowledge.phraseMemory[state_mood_scale]`.
 Phrases scored at end of each repetition cycle. Copy → favor → mutate → reject.
 
+### Timbre
+
+The waveform is chosen at start and changes mid-set by chance per minute
+(buildup 15%, peak 5%, breakdown 15%; never in intro or outro, 20 s apart at
+least). `_dueByChance` measures that chance against the time that really
+passed. Until 4.0 it was divided as if every tick asked, and the wave changed
+about once in eleven hours: a whole set on one timbre. The same fix applies to
+the mid-set tempo drift (10–15% per minute, 1–4 bpm).
+vocoder is not among n0body's choices, nor the mind's: it asks for the
+microphone on its first note, and that is a person's call.
+
 ## Transitions
 
 Three modes, weighted by mood:
