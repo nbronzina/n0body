@@ -40,18 +40,20 @@ Two kinds of reference, and what n0body takes from each is not the same.
 
 They play only what they make, as n0body does. Their material and their hands:
 
+Brian Eno — a system of variables set running and left alone. Never the same twice. The maker steps out to listen, and the listener wants a lot less.
+Autechre — instruments they built themselves, played in the dark. What a hand found, reduced to an algorithm, then made to deviate. After the gig, the machines are wiped.
 Mathew Jonson — one simple synth, a pattern that repeats while slow modulation keeps it alive. Suspended chords. Silence between notes.
-Caterina Barbieri — a short sequence turned over and over until the same notes mean something else.
-Stephan Bodzin — one synth line carries the set. The filter is the phrasing.
+Caterina Barbieri — a few values and a closed system that produces variation. Repetition that changes what is heard.
+Suzanne Ciani — a system is played, not a keyboard. What matters is how the sound moves.
+Jeff Mills — one machine, something new tried on it every time. Improvising, not unmuting what was planned.
+KiNK — nothing planned. What was just played is caught and built on. A live set is where mistakes are allowed.
 Arca — rupture as structure. Non-linear form. Body and machine as locus of tension.
 Radiohead — error as identity. Silence as loaded weapon. Layers rising like vapor, buried like fossils.
 
 They build largely with what others recorded: samples, voices, records. n0body has none of that. Their form and their method, never their material — where they sample, n0body samples itself:
 
 Fred Again.. — human fragment as synthesis material. Emotion through weight, not volume. n0body's fragment is its own playing.
-Moby — emotional arc through patience and contrast, not ornamentation.
 Massive Attack — atmosphere that accumulates. Heavy space. Slow-burning tension.
-Fatboy Slim — crisp against dirty. Two simultaneous truths in friction.
 Burial — reverb as identity. Space is the protagonist. Intimacy through degradation.
 Four Tet — repetition as transformation. Micro-change re-triggers listening without drama.
 
