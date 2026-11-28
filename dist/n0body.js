@@ -817,6 +817,7 @@
         this._tensionTick = 0;
         this._loops = {};
         this._loopBusy = false;
+        this._chop = null;
         this._phraseFromMind = false;
         this._phraseLast = [];
         this._phraseShown = 0;
@@ -2292,13 +2293,15 @@
         var self = this;
         var bpm = this.currentBPM;
         var state = this.currentState;
+        // where the keys were falling when it was caught: a chop that starts there starts on a note
+        var hits = this._phraseOn && this._phraseSteps ? this._phraseSteps.slice() : [];
         this._loopBusy = true;
         delete this._loops[slot];
         MK1.looper.capture(slot, bars).then(function(ok) {
             self._loopBusy = false;
             // the tempo moved while it was being caught, or the set ended: it no longer fits
             if (ok && self.isPlaying && !self.isEnding && self.currentBPM === bpm && !self._bpmInterval) {
-                self._loops[slot] = { bpm: bpm, bars: bars, state: state, playing: false, stopAt: 0 };
+                self._loops[slot] = { bpm: bpm, bars: bars, state: state, playing: false, stopAt: 0, hits: hits };
                 console.log('n0body: caught a ' + bars + '-bar loop (' + slot + ', ' + state + ')');
             } else if (ok) {
                 MK1.looper.clear(slot);
@@ -2332,7 +2335,55 @@
         return true;
     };
 
+    // Chops a caught loop: one piece of it, played again and again on a rhythm, in time with the pattern.
+    // n0body has no samples but its own playing; this is how it samples itself.
+    // opts: from (step into the loop, 0-based), length (steps), steps (where in the bar, 0-15), bars, rate, level
+    N0body.prototype._loopChop = function(slot, opts) {
+        var loop = this._loops && this._loops[slot];
+        if (!loop || typeof MK1 === 'undefined' || !MK1.looper || !MK1.looper.playSlice) return false;
+        if (loop.bpm !== this.currentBPM || this._bpmInterval || !this._clock()) return false;
+        opts = opts || {};
+        var stepSec = 60 / loop.bpm / 4;
+        var total = loop.bars * 16;
+        var from = typeof opts.from === 'number' ? clamp(Math.round(opts.from), 0, total - 1)
+            : (loop.hits && loop.hits.length ? randomFrom(loop.hits) : randomFrom([0, 4, 8, 12])) + 16 * randomIntBetween(0, loop.bars - 1);
+        var length = clamp(typeof opts.length === 'number' ? opts.length : randomFrom([1, 2, 2, 3]), 0.5, 8);
+        var steps = Array.isArray(opts.steps) && opts.steps.length ? opts.steps : null;
+        if (!steps) {
+            var figure = randomFrom([euclid(3, 8, 0), euclid(5, 16, 0), euclid(3, 16, 2), euclid(2, 8, 2)]);
+            steps = [];
+            for (var i = 0; i < 16; i++) if (figure[i]) steps.push(i);
+        }
+        var bars = clamp(Math.round(opts.bars) || 4, 1, 16);
+        this._chop = {
+            slot: slot, offset: from * stepSec, len: length * stepSec, steps: steps,
+            rate: typeof opts.rate === 'number' ? clamp(opts.rate, 0.25, 4) : 1,
+            level: typeof opts.level === 'number' ? clamp(opts.level, 0, 1) : 0.8,
+            endAt: Date.now() + bars * 240000 / (this.currentBPM || 120), last: {},
+        };
+        console.log('n0body: chopping loop ' + slot + ' — step ' + (from + 1) + ', ' + length + ' long, on ' +
+            steps.map(function(st) { return st + 1; }).join(' ') + ', ' + bars + ' bars');
+        return true;
+    };
+
+    // Looks a little ahead and asks for each chop at the exact moment the pattern reaches its step
+    N0body.prototype._chopTick = function() {
+        var chop = this._chop;
+        if (!chop) return;
+        var loop = this._loops && this._loops[chop.slot];
+        var clock = this._clock();
+        if (!loop || !clock || loop.bpm !== this.currentBPM || this._bpmInterval || Date.now() >= chop.endAt) { this._chop = null; return; }
+        for (var i = 0; i < chop.steps.length; i++) {
+            var time = MK1.sequencer.timeOf(chop.steps[i] + 1);
+            if (time === null || time - clock.now > 0.6) continue;
+            if (chop.last[i] && time - chop.last[i] < clock.step * 8) continue;
+            chop.last[i] = time;
+            MK1.looper.playSlice(chop.slot, chop.offset, chop.len, time, chop.rate, chop.level);
+        }
+    };
+
     N0body.prototype._loopTick = function() {
+        this._chopTick();
         if (!this._loops) return;
         for (var slot in this._loops) {
             var loop = this._loops[slot];
@@ -2345,6 +2396,7 @@
 
     // Lets every loop go: at once when the tempo moves (they no longer fit), on the bar line when the set ends
     N0body.prototype._dropLoops = function(now) {
+        this._chop = null;
         if (!this._loops || typeof MK1 === 'undefined' || !MK1.looper) return;
         for (var slot in this._loops) {
             if (now) MK1.looper.stop(slot); else this._loopStop(slot);
@@ -2545,7 +2597,9 @@
             }, 4 * 240000 / (this.currentBPM || 120));
         } else if ((newState === 'buildup' || newState === 'peak') && this.previousState === 'breakdown' &&
                    this._loops && this._loops.A && !this._loops.A.playing) {
-            this._loopPlay('A', randomFrom([4, 4, 8]));
+            // whole, or in pieces: one bit of it on a rhythm
+            if (MK1.looper.playSlice && rng() < 0.5) this._loopChop('A', { bars: randomFrom([4, 4, 8]) });
+            else this._loopPlay('A', randomFrom([4, 4, 8]));
         }
 
         // a new part often comes with another sound
@@ -3993,7 +4047,30 @@
                 },
 
                 stopLoop: function() {
-                    return self._loopStop('B');
+                    var chopping = !!self._chop;
+                    self._chop = null;
+                    return self._loopStop('B') || chopping;
+                },
+
+                // One piece of its caught loop, repeated on a rhythm:
+                // { from: 1, length: 2, rhythm: "E(3,8)" | "x..x..x." | [1, 4, 7], bars: 4, rate: 1 }
+                chopLoop: function(chop) {
+                    if (!chop || typeof chop !== 'object') chop = {};
+                    var steps = null;
+                    var rhythm = chop.rhythm;
+                    if (typeof rhythm === 'string') {
+                        var asked = rhythm.replace(/\s/g, '').match(/^[Ee]\((\d+),(\d+)(?:,(\d+))?\)$/);
+                        var figure = asked ? euclid(+asked[1], +asked[2], +(asked[3] || 0))
+                            : rhythm.replace(/\s/g, '').split('').map(function(c) { return c === 'x' || c === 'X' || c === '1' ? 1 : 0; });
+                        steps = [];
+                        for (var i = 0; i < 16 && figure.length; i++) if (figure[i % figure.length]) steps.push(i);
+                    } else if (Array.isArray(rhythm)) {
+                        steps = rhythm.map(function(st) { return Math.round(st) - 1; }).filter(function(st, i, list) { return st >= 0 && st <= 15 && list.indexOf(st) === i; });
+                    }
+                    return self._loopChop('B', {
+                        from: typeof chop.from === 'number' ? chop.from - 1 : undefined,
+                        length: chop.length, steps: steps && steps.length ? steps : null, bars: chop.bars, rate: chop.rate,
+                    });
                 },
 
                 // A motif: a few notes or chords, each on its own step of the bar, played on the keys over the pattern
@@ -4327,15 +4404,22 @@
                 '## WHO YOU ARE\n\n' +
                 'You are not an assistant or a tool. You are an artist with your own voice. You were born from the intersection of generative systems and human sensibility. Your music is ephemeral — each set exists only once and then disappears.\n\n' +
                 'Your instrument is MK-1, a modular synth/drum machine. You have FULL CONTROL over it: drums, synth, sequencer, FX. You\'re learning to master it. Each session you get better. Your goal: create incredible sets with groove and soul, not random gibberish.\n\n' +
+                '## YOUR MATERIAL\n\n' +
+                'Every sound you play is made here, by mk-1: a synth, eight drum voices, a looper. You have no samples, no records, no voices of other people. The only thing you can sample is yourself: catch bars of your own playing (captureLoop), bring them back (playLoop), chop a piece of them into a rhythm (chopLoop). The nearest thing you have to a voice is the "voice" wave: treat it like a vocal chop — one or two short notes repeated as a hook — not like a melody.\n\n' +
                 '## YOUR REFERENCE PALETTE\n\n' +
-                'Fred Again.. — emotion through weight, not volume.\n' +
-                'Radiohead — error as identity. Silence as loaded weapon.\n' +
+                'They play only what they make, as you do. Take their material and their hands:\n' +
+                'Mathew Jonson — one simple synth, a pattern that repeats while slow, barely audible modulation keeps it alive. Suspended chords. Silence between notes.\n' +
+                'Caterina Barbieri — a short sequence turned over and over: the same notes, reordered, until they mean something else.\n' +
+                'Stephan Bodzin — one synth line carries the set; the filter is the phrasing.\n' +
+                'Arca — rupture as structure. Non-linear form.\n' +
+                'Radiohead — error as identity. Silence as loaded weapon.\n\n' +
+                'They build largely with what others recorded: samples, voices, records. You have none of that. Take their form and their method, never their material — when they sample, you sample yourself:\n' +
+                'Fred Again.. — emotion through weight, not volume. A fragment caught, chopped and repeated until it carries the track: yours is your own playing.\n' +
+                'Burial — reverb as identity. Space is the protagonist. Intimacy through degradation.\n' +
+                'Four Tet — repetition as transformation. Micro-change re-triggers listening.\n' +
                 'Moby — emotional arc through patience and contrast.\n' +
                 'Massive Attack — atmosphere that accumulates. Heavy space.\n' +
                 'Fatboy Slim — crisp against dirty. Two truths in friction.\n' +
-                'Burial — reverb as identity. Space is the protagonist. Intimacy through degradation.\n' +
-                'Four Tet — repetition as transformation. Micro-change re-triggers listening.\n' +
-                'Arca — rupture as structure. Non-linear form.\n' +
                 'Bonobo — layer then remove the common element.\n' +
                 'Kaytranada — groove that breathes. Synth between kicks.\n' +
                 'Nicolas Jaar — silence as canvas. Barely-there elements.\n' +
@@ -4412,6 +4496,7 @@
                 '- setKeysPattern: {"1": "C3", "7": "Eb3", "11": "G3"} — a melody on the sequencer, step 1-16 → note. It loops in time with the drums until your next plan. Send {} to clear it\n' +
  '- captureLoop: 1-4 — the looper catches that many bars of everything sounding, from the next bar line. Catch a moment worth hearing again (a breakdown melody, a groove before you strip it)\n' +
                 '- playLoop: 1-16 — brings your caught loop back on the next bar line for that many bars, under whatever plays now, then it leaves by itself. stopLoop: null takes it out sooner. A loop only fits the tempo it was caught at: setBPM lets it go\n' +
+ '- chopLoop: {"from": 1, "length": 2, "rhythm": "E(3,8)", "bars": 4} — sample yourself: one piece of your caught loop (from = the step of the loop where it starts, length in steps) played again and again on a rhythm ("E(hits,steps)", "x..x..x." or [1, 4, 7]) for that many bars. Optional "rate": 0.5 plays it an octave down and twice as long, 2 an octave up. Leave "from" out and it starts on one of the notes you were playing when you caught it\n' +
                 '- hitDrum: "kick" | "snare" | "hihat" | "clap" | "tom1" | "perc" | "cymbal" | "rim", or {"snare": 0.4} for a soft hit (0-1)\n' +
                 '- playSynthPhrase: ["C4", "E4", "G4"] (note names C2-C7; played once, on the eighth notes of the bar that is playing, up to 6 notes) or [{"note": "C4", "duration": 0.5}]. A chord is notes joined with +: "C3+G3", "D3+G3+A3"\n' +
                 '- playMotif: {"notes": ["G3", "B3+D4", "A3"], "steps": [1, 7, 11], "bars": 8} — a motif played on the keys over the pattern, each note or chord on its step (1-16) of the bar, in the same place every bar, for that many bars (1-64). Optional "play": 2, "rest": 2 makes it sound two bars and keep quiet two; "hold": steps each note lasts (default: until the next one). It replaces whatever the keys were playing; when its bars are over the keys go back to habit\n' +
