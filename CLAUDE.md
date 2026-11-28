@@ -261,7 +261,8 @@ n0body communicates with mk-1 via the global `MK1` object:
 - `MK1.sequencer.start()` / `.stop()` / `.isPlaying()`
 - `MK1.sequencer.setStep(track, step, active)` — tracks 1–8, steps 1–16
 - `MK1.sequencer.setAccent(track, step, true)` — the X of a pattern the mind writes
-- `MK1.sequencer.setNote(step, note, steps)` — the keys row: habit's phrases and the mind's looped melody; steps = how long the note is held
+- `MK1.sequencer.setNote(step, note, steps)` — the keys row: habit's phrases, the mind's looped melody and every one-shot note; steps = how long the note is held (up to 64: a note may ring past its bar)
+- `MK1.utils.getState().currentStep` — read once per one-shot note, to write it ahead of the playhead
 - `MK1.sequencer.setSwing(0–1)` — back to 0 when a set ends
 - `MK1.master.listen(fn)` — see Listening
 - `MK1.sequencer.clearAll()`
@@ -335,10 +336,20 @@ Where the notes fall is chosen against the kick that is playing
 - breakdown: wide, on beats and eighths — the synth leads
 
 Each note is held as long as it was written, never over the next one. In a
-buildup the phrase arrives in pieces, a note every two bars. The long notes of
-intro and outro stay free, off the grid: there the floating is the texture.
+buildup the phrase arrives in pieces, a note every two bars.
 A keys row written by the mind (`setKeysPattern`) replaces habit's until the
 mind's hold ends. Without `setNote` (an older mk-1) the old timer path plays.
+
+Notes played once are in time too (`_oneShot`): the note is written on the
+keys row a few steps ahead of where the sequencer is and taken off after it
+has sounded, putting back whatever loops on that step (`_row` mirrors it). The
+timer only removes the note; the sequencer plays it.
+- The long notes of the intro start on a beat of the pattern.
+- A phrase from the mind (`playSynthPhrase`) lands on the eighths of the bar
+  that is playing, up to 6 notes, and habit's loop steps aside for it.
+Two things stay free on purpose: the very first note of a set, struck with the
+opening kick before the sequencer runs, and the outro, where the sequencer is
+stopped and there is no pattern left to be out of time with.
 
 ### Phrase Learning
 
