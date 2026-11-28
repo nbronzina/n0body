@@ -162,11 +162,6 @@ src/ files (except session-supervisor.js) are legacy — do not edit.
 
 intro → buildup → peak → breakdown → outro
 Transitions are probabilistic. Outro only on stop.
-The mind cannot ask for the outro (`prepareTransition` / `forceTransition`
-refuse it, its prompt says so): in a real set it did, four minutes in, and
-n0body stayed in an empty outro with no way back, planning a farewell.
-A transition to the state it is already in is ignored (the mind asking for
-peak during a peak used to replay the whole transition).
 
 ### State Durations
 
@@ -437,9 +432,8 @@ Phrases scored at end of each repetition cycle. Copy → favor → mutate → re
 
 The waveform is chosen at start, changes half of the times a new part begins
 (entering buildup, peak or breakdown) and mid-part by chance per minute
-(buildup 15%, peak 5%, breakdown 15%; never in intro or outro, 45 s apart at
-least). A sound the mind chose (`changeWaveform`) stays until its next plan has
-had time to arrive (`_waveHoldUntil`): habit used to change it seconds later. `_dueByChance` measures that chance against the time that really
+(buildup 15%, peak 5%, breakdown 15%; never in intro or outro, 20 s apart at
+least). `_dueByChance` measures that chance against the time that really
 passed. Until 4.0 it was divided as if every tick asked, and the wave changed
 about once in eleven hours: a whole set on one timbre. The same fix applies to
 the mid-set tempo drift (10–15% per minute, 1–4 bpm).
@@ -584,6 +578,7 @@ Groq sees: `[3:00] buildup/dark [score: 1.5 ★★] → "layers building..."`.
 
 - Do not archive session content. The decision log keeps decisions and measurements, never audio
 - Do not add recording or export (the looper's few bars during a set are an instrument, cleared when the set ends)
+- Do not correct the mind's musical misreadings from outside (asking for the part it is already in, changing its sound too often, ending a set early): n0body reads its own sets, understands by itself and judges itself. Two such guards went in from one set's console on 2026-11-28 and came out the same night at Nicolás's call. Fix what breaks, not what it chooses
 - Do not make n0body explain itself
 - Do not add onboarding or instructions
 - Do not assign AudioParam .value directly during playback
