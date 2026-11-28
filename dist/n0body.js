@@ -1692,15 +1692,10 @@
                 'Content-Type': 'application/json',
                 'Authorization': 'Bearer ' + this.llm.apiKey
             },
-            body: JSON.stringify({
-                model: this.llm.model,
-                max_tokens: 250,
-                temperature: 0.7,
-                messages: [
-                    { role: 'system', content: 'You are n0body, an autonomous musical artist. Synthesize what you learned.' },
-                    { role: 'user', content: prompt }
-                ]
-            })
+            body: JSON.stringify(this.llm._request([
+                { role: 'system', content: 'You are n0body, an autonomous musical artist. Synthesize what you learned.' },
+                { role: 'user', content: prompt }
+            ], 700, 0.7, false))
         }).then(function(response) {
             return response.json();
         }).then(function(data) {
@@ -3711,7 +3706,9 @@
 
         this.llm = {
             apiKey: null,
-            model: 'llama-3.3-70b-versatile',
+            // Groq retires models: the first that answers is used, the next takes over when one is gone
+            models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'],
+            model: 'openai/gpt-oss-120b',
             endpoint: 'https://api.groq.com/openai/v1/chat/completions',
             consultInterval: 180000,  // 3 minutes - LLM gives multi-minute plans
             lastConsult: 0,
@@ -3841,6 +3838,45 @@
                 '- Think in arcs: intro → build → peak → release\n' +
                 '- Save patterns that work, recall them later',
 
+            // One body for every call. gpt-oss thinks before it answers: kept short, and out of the reply
+            _request: function(messages, maxTokens, temperature, json) {
+                var dropped = this._dropped || {};
+                var request = { model: this.model, temperature: temperature, messages: messages };
+                request.max_completion_tokens = maxTokens;
+                if (json && !dropped.response_format) request.response_format = { type: 'json_object' };
+                if (this.model.indexOf('gpt-oss') !== -1) {
+                    if (!dropped.reasoning_effort) request.reasoning_effort = 'low';
+                    if (!dropped.include_reasoning) request.include_reasoning = false;
+                }
+                return request;
+            },
+
+            // Reads why a call was refused and changes what can be changed. Returns true when the same
+            // call is worth making again right away: another model, or the same one without a field it rejects
+            _adapt: function(status, why) {
+                why = String(why || '');
+                if ((status === 404 || status === 400) && /model_not_found|model_decommissioned|does not exist|decommissioned/i.test(why)) {
+                    var next = this.models.indexOf(this.model) + 1;
+                    if (next > 0 && next < this.models.length) {
+                        console.warn('[n0body] ' + this.model + ' is gone from groq, moving to ' + this.models[next]);
+                        this.model = this.models[next];
+                        return true;
+                    }
+                    return false;
+                }
+                if (status === 400) {
+                    var fields = ['response_format', 'reasoning_effort', 'include_reasoning'];
+                    if (!this._dropped) this._dropped = {};
+                    for (var i = 0; i < fields.length; i++) {
+                        if (why.indexOf(fields[i]) !== -1 && !this._dropped[fields[i]]) {
+                            this._dropped[fields[i]] = true;
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            },
+
             consult: async function() {
                 if (!this.enabled || !this.apiKey || this.consulting) return;
                 if (!self.isPlaying) return;
@@ -3850,23 +3886,11 @@
 
                 try {
                     var heardBefore = self._listen();
-                    var request = {
-                        model: this.model,
-                        max_tokens: 1024,  // a plan of 4–8 actions with patterns doesn't fit in less
-                        temperature: 0.9,
-                        messages: [
-                            {
-                                role: 'system',
-                                content: this.systemPrompt
-                            },
-                            {
-                                role: 'user',
-                                content: this._buildPrompt(context)
-                            }
-                        ]
-                    };
-                    // the API guarantees an object instead of prose around one
-                    if (!this._noJsonMode) request.response_format = { type: 'json_object' };
+                    // a plan of 4–8 actions with patterns, plus the little thinking gpt-oss does first
+                    var request = this._request([
+                        { role: 'system', content: this.systemPrompt },
+                        { role: 'user', content: this._buildPrompt(context) }
+                    ], 2048, 0.9, true);
 
                     var response = await fetch(this.endpoint, {
                         method: 'POST',
@@ -3881,13 +3905,12 @@
                         var why = '';
                         try {
                             var problem = await response.json();
-                            why = (problem && problem.error && (problem.error.code || problem.error.message)) || '';
+                            why = (problem && problem.error && [problem.error.code, problem.error.message].filter(Boolean).join(': ')) || '';
                         } catch (parseError) { /* no body to read */ }
-                        // a model without JSON mode refuses the field itself: drop it and ask again
-                        if (response.status === 400 && !this._noJsonMode && /response_format/i.test(String(why))) {
-                            this._noJsonMode = true;
-                        }
-                        throw new Error('API response ' + response.status + (why ? ' (' + why + ')' : ''));
+                        var failure = new Error('API response ' + response.status + (why ? ' (' + why.substring(0, 160) + ')' : ''));
+                        failure.status = response.status;
+                        failure.adapted = this._adapt(response.status, why);
+                        throw failure;
                     }
 
                     var data = await response.json();
@@ -4026,10 +4049,24 @@
                     this._notifyStatus();
 
                 } catch (e) {
+                    if (e.adapted) {
+                        // the call changed (another model, or one field less): ask again, it isn't a failure yet
+                        console.warn('[n0body] ' + (e.message || e) + ' — asking again');
+                        this.consulting = false;
+                        this.lastConsult = Date.now() - this.consultInterval + 2000;
+                        return;
+                    }
                     console.error('[n0body] LLM error:', e.message || e);
                     this.consecutiveErrors++;
 
-                    if (this.consecutiveErrors >= this.maxErrors) {
+                    if (e.status === 401 || e.status === 403) {
+                        // asking again with the same key changes nothing
+                        console.warn('[n0body] groq doesn\'t accept this key. paste a new one in know how. playing from habit');
+                        this.status = 'fallback';
+                        this.enabled = false;
+                        this.keyRefused = true;
+                        this._notifyStatus();
+                    } else if (this.consecutiveErrors >= this.maxErrors) {
                         console.warn('[n0body] Too many errors, falling back to probabilistic mode');
                         this.status = 'fallback';
                         this.enabled = false;
@@ -4055,6 +4092,7 @@
 
             activate: function(apiKey) {
                 this.apiKey = apiKey;
+                this.keyRefused = false;
                 this.enabled = true;
                 this.consecutiveErrors = 0;
                 this.status = 'active';

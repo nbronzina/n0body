@@ -50,7 +50,7 @@ lives in the page's know how; without it n0body plays from habit.
 Groq IS n0body. The code is mk-1's hands.
 
 ```
-             GROQ (Llama 3.3 70B — the mind)
+             GROQ (gpt-oss-120b — the mind)     
                       │
          ┌────────────┼────────────┐
          │            │            │
@@ -395,7 +395,13 @@ sessionHistory entries also carry: heard, rating (1 | -1), interrupted, mind, se
 | 101–200  | experienced | 15%         |
 | 200+     | master      | 10%         |
 
-## LLM Integration (Groq / Llama 3.3 70B)
+## LLM Integration (Groq / gpt-oss-120b)
+
+Groq retires models (llama-3.3-70b-versatile went in August 2026). `llm.models` is a list: the first
+that answers is used, and a `model_not_found` moves to the next without counting as an error
+(openai/gpt-oss-120b → openai/gpt-oss-20b → llama-3.1-8b-instant). A 401 stops at once: the key is
+refused, asking again changes nothing. A 400 that names a field (response_format, reasoning_effort,
+include_reasoning) drops that field and asks again.
 
 ### Consultation Cycle
 
