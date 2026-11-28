@@ -549,9 +549,25 @@ Hands on mk-1: setBPM (70–140), setDrumPattern (16 steps per track, X accent,
 x hit; a shorter figure repeats to fill the bar; tracks left out keep playing;
 a track can be `"E(3,8)"` or `"E(5,16,2)"`, a euclidean rhythm),
 setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
-eighth notes), changeWaveform, setSynthEnvelope, changeScale (any scale in
+eighth notes), playMotif, changeWaveform, setSynthEnvelope, changeScale (any scale in
 SCALES), setFX, captureLoop, playLoop, stopLoop. Memory: savePattern,
 recallPattern, ratePattern.
+
+Keyboard vocabulary, given to the mind and not imposed on habit (Nicolás,
+2026-11-28: the keys still grated; what players do was offered, not enforced):
+- Chords: anywhere it writes a note for the keys it can write several joined
+  with + (`"G3+D4"`, up to four). `playSynth` plays them together, a little
+  softer each.
+- `playMotif: { notes, steps, bars, play, rest, hold }`: notes or chords, each
+  on its step of the bar, played over the pattern in the same place every bar
+  for `bars` bars (1–64); `play`/`rest` make it sound some bars and keep quiet
+  others. It runs in any part of the set and through a change of part
+  (`_motifOn`); when its bars are over the keys are habit's again.
+- Its prompt lists what keyboard players do over a beat (few notes, a motif
+  held, one note changed, chords under a hook, one sound per part, silence)
+  as things to use or not.
+Habit plays as before. What the mind plays enters phrase memory like any
+phrase, so habit may later recall one of its motifs, chords included.
 
 The request asks for `response_format: json_object` and 2048 tokens. An action
 that throws costs that action, never the tick. The system prompt is built from
