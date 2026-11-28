@@ -3692,7 +3692,9 @@
                 },
 
                 prepareTransition: function(targetState) {
-                    var validStates = ['intro', 'buildup', 'peak', 'breakdown', 'outro'];
+                    // the outro is the end of the set, and ending is whoever presses stop's call: asked for mid-set it left n0body
+                    // sitting in an empty outro with no way back, planning on top of nothing
+                    var validStates = ['intro', 'buildup', 'peak', 'breakdown'];
                     if (validStates.indexOf(targetState) !== -1) {
                         self._forcedNextState = targetState;
                         console.log('[n0body director] preparing transition to ' + targetState);
@@ -3702,7 +3704,7 @@
                 },
 
                 forceTransition: function(targetState) {
-                    var validStates = ['intro', 'buildup', 'peak', 'breakdown', 'outro'];
+                    var validStates = ['intro', 'buildup', 'peak', 'breakdown'];
                     if (validStates.indexOf(targetState) !== -1 && self.isPlaying) {
                         if (targetState === self.currentState) return true;
                         self._transitionTo(targetState);
@@ -4279,7 +4281,7 @@
                 '**Transitions:**\n' +
                 '- Never jump from intro directly to peak\n' +
                 '- Breakdown after peak to breathe\n' +
-                '- Gradual outro, don\'t cut abruptly\n\n' +
+                '- You don\'t know when the set will end: never plan a farewell, plan the next part\n\n' +
                 '## HOW YOU THINK\n\n' +
                 'You think in narrative arcs. A 10-minute session is a story:\n' +
                 '- Where did we come from?\n' +
@@ -4315,7 +4317,7 @@
                 '**High-level control:**\n' +
                 '- setMood: "dark" | "neutral" | "bright"\n' +
                 '- setEnergy: 0-100\n' +
-                '- prepareTransition: "buildup" | "peak" | "breakdown" | "outro"\n' +
+                '- prepareTransition: "buildup" | "peak" | "breakdown" — you never end the set: it ends when stop is pressed, and the outro is played for you then. To wind down, go to a breakdown and lower the energy; sets can last a long time, so keep shaping new parts\n' +
                 '- triggerMoment: "drop" | "breakdown" | "build" | "silence"\n\n' +
                 '**Direct MK-1 control:**\n' +
                 '- setBPM: ' + CONFIG.tempo.bpm.min + '-' + CONFIG.tempo.bpm.max + ' (exact tempo; anything outside is clipped)\n' +

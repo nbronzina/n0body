@@ -162,6 +162,9 @@ src/ files (except session-supervisor.js) are legacy — do not edit.
 
 intro → buildup → peak → breakdown → outro
 Transitions are probabilistic. Outro only on stop.
+The mind cannot ask for the outro (`prepareTransition` / `forceTransition`
+refuse it, its prompt says so): in a real set it did, four minutes in, and
+n0body stayed in an empty outro with no way back, planning a farewell.
 A transition to the state it is already in is ignored (the mind asking for
 peak during a peak used to replay the whole transition).
 
