@@ -2,12 +2,13 @@
  * n0body v3.2 — fully learnable, unlimited sessions
  * the first non-human performer of Playground
  *
- * Usage:
- *   1. Open mk-1: https://nbronzina.github.io/playground/mk-1.html
- *   2. Open browser console (F12)
- *   3. Paste this entire file
- *   4. Run: n0body.start()
- *   5. To stop: n0body.stop() (graceful outro)
+ * Loaded by play·ground's n0body page into mk-1's frame. From the console there:
+ *   n0body.start() · n0body.stop() (graceful outro)
+ *   n0body.rateLastSet(1 | -1) — the listener's word on the set that just ended
+ *   n0body.seed(n) — repeatable choices · n0body.getDecisionLog()
+ *
+ * It listens to mk-1's master (MK1.master.listen) and scores what it hears;
+ * while a pattern written by the mind plays, habit leaves the sequencer alone
  *
  * All musical parameters are learnable:
  *   - BPM preferences per mood
@@ -24,8 +25,49 @@
 (function() {
     'use strict';
 
+    // Every choice goes through rng: Math.random by default, a seeded xorshift after n0body.seed(n),
+    // so two sets without the mind can be compared choice by choice
+    var rng = Math.random;
+    function seededRng(seed) {
+        var x = (seed | 0) || 0x9e3779b9;
+        return function() {
+            x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+            return ((x >>> 0) % 4294967296) / 4294967296;
+        };
+    }
+
+    // mk-1 names its black keys with sharps only; the scales here are written with flats
+    var FLATS = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
+    function mk1Note(note) {
+        if (typeof note !== 'string') return note;
+        var m = note.match(/^([A-Ga-g])([b#]?)(\d)$/);
+        if (!m) return note;
+        var name = m[1].toUpperCase() + m[2];
+        return (FLATS[name] || name) + m[3];
+    }
+    function playSynth(note, duration, velocity) {
+        MK1.synth.play(mk1Note(note), duration, velocity);
+    }
+
     // ========== MEMORY (localStorage persistence) ==========
     const STORAGE_KEY = 'n0body_knowledge';
+    const LOG_KEY = 'n0body_decision_log';
+    const MANIFEST_KEY = 'n0body_session_manifest';
+    const LOG_MAX = 300;
+
+    // Decisions, not sound: what was planned, what it heard, how it scored. Capped; the oldest fall off
+    function logDecision(entry) {
+        try {
+            var log = JSON.parse(localStorage.getItem(LOG_KEY) || '[]');
+            entry.t = new Date().toISOString();
+            log.push(entry);
+            if (log.length > LOG_MAX) log = log.slice(-LOG_MAX);
+            localStorage.setItem(LOG_KEY, JSON.stringify(log));
+        } catch (e) { /* storage full or private mode: the set goes on */ }
+    }
+    function readDecisionLog() {
+        try { return JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { return []; }
+    }
 
     function saveKnowledge(knowledge) {
         try {
@@ -56,6 +98,8 @@
     function resetKnowledge() {
         try {
             localStorage.removeItem(STORAGE_KEY);
+            localStorage.removeItem(LOG_KEY);
+            localStorage.removeItem(MANIFEST_KEY);
             console.log('n0body: knowledge reset');
             return true;
         } catch (e) {
@@ -349,7 +393,7 @@
         entries.forEach(function(e) { total += Math.max(0, e[1]); });
         if (total === 0) return entries[0][0];
 
-        var random = Math.random() * total;
+        var random = rng() * total;
         for (var i = 0; i < entries.length; i++) {
             random -= Math.max(0, entries[i][1]);
             if (random <= 0) {
@@ -572,9 +616,9 @@
     };
 
     // ========== UTILS ==========
-    function randomBetween(min, max) { return Math.random() * (max - min) + min; }
-    function randomIntBetween(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
-    function randomFrom(array) { return array[Math.floor(Math.random() * array.length)]; }
+    function randomBetween(min, max) { return rng() * (max - min) + min; }
+    function randomIntBetween(min, max) { return Math.floor(rng() * (max - min + 1)) + min; }
+    function randomFrom(array) { return array[Math.floor(rng() * array.length)]; }
     function formatTimeHMS(ms) {
         var totalSeconds = Math.floor(ms / 1000);
         var hours = Math.floor(totalSeconds / 3600);
@@ -685,6 +729,20 @@
         // Boot sequence — load previous session state for warm start
         this._bootFromManifest();
 
+        this._sessionClosed = false;
+        this._lastSet = null;
+        // what one set measured is not carried into the next
+        this._grooveRewards = [];
+        this._phraseRewardsSession = [];
+        this._densityTracker = {};
+        this._energyHistory = [];
+        this._transitionHistory = [];
+        this._sessionPatterns = [];
+        this._llmHoldUntil = 0;
+        this._keysRowActive = false;
+        this._checkpointCounter = 0;
+        this._startListening();
+
         this._initSession();
         this._startLoops();
 
@@ -694,7 +752,7 @@
     // Boot: read session-manifest.json from localStorage for warm start
     N0body.prototype._bootFromManifest = function() {
         try {
-            var data = localStorage.getItem('n0body_session_manifest');
+            var data = localStorage.getItem(MANIFEST_KEY);
             if (!data) { console.log('[n0body] cold start — no previous session'); return; }
             var manifest = JSON.parse(data);
 
@@ -731,6 +789,12 @@
             clearInterval(this.transitionCheckTimer);
             this.transitionCheckTimer = null;
         }
+
+        // the outro is habit's: the mind's plan stops here and its pattern lets go
+        if (this._planTimeouts) { this._planTimeouts.forEach(function(id) { clearTimeout(id); }); this._planTimeouts = []; }
+        if (this.director) this.director.pendingDirectives = [];
+        this._llmHoldUntil = 0;
+        this._clearKeysRow();
 
         this._transitionTo('outro');
 
@@ -777,49 +841,65 @@
         if (MK1.fx.setCrush) MK1.fx.setCrush(0);
         MK1.tempo.setBPM(120);
 
+        if (MK1.sequencer.setSwing) MK1.sequencer.setSwing(0);
+
+        this._finishSession(false);
+    };
+
+    // What a set leaves behind. Runs once per set: at the end of the outro, or when the page goes away mid-set
+    N0body.prototype._finishSession = function(interrupted) {
+        if (this._sessionClosed) return;
+        this._sessionClosed = true;
+
         // Track final state time
         var timeInState = (Date.now() - this.stateStartTime) / 1000;
         if (this.stateTimeSpent) {
             this.stateTimeSpent[this.currentState] = (this.stateTimeSpent[this.currentState] || 0) + timeInState;
         }
 
-        // Calculate session reward
-        var sessionReward = this._calculateSessionReward();
-        console.log('n0body: session reward = ' + sessionReward.toFixed(2));
+        var elapsed = Date.now() - this.sessionStart;
+        var heard = this._earSessionSummary();
+        var sessionReward = this._calculateSessionReward(heard);
+        // Under two minutes there is nothing to judge: the set counts, its choices don't move anything
+        var judged = sessionReward !== null;
+        console.log('n0body: session reward = ' + (judged ? sessionReward.toFixed(2) : 'too short to judge'));
 
-        // LEARN FROM SESSION
-        this._learnBPM(sessionReward);
-        this._learnScale(sessionReward);
-        this._learnSynth(sessionReward);
-        this._learnEnergy(sessionReward);
+        this._rememberLastSet();
 
-        // Learn state durations
-        var self = this;
-        ['intro', 'buildup', 'peak', 'breakdown', 'outro'].forEach(function(state) {
-            if (self.stateTimeSpent && self.stateTimeSpent[state] > 0) {
-                self._learnStateDuration(state, self.stateTimeSpent[state], sessionReward);
-            }
-        });
+        if (judged) {
+            // LEARN FROM SESSION
+            this._learnBPM(sessionReward);
+            this._learnScale(sessionReward);
+            this._learnSynth(sessionReward);
+            this._learnEnergy(sessionReward);
 
-        // Learn grooves and phrases — which patterns worked in which context
-        this._learnGrooves(sessionReward);
-        this._learnPhrases(sessionReward);
+            // Learn state durations
+            var self = this;
+            ['intro', 'buildup', 'peak', 'breakdown', 'outro'].forEach(function(state) {
+                if (self.stateTimeSpent && self.stateTimeSpent[state] > 0) {
+                    self._learnStateDuration(state, self.stateTimeSpent[state], sessionReward);
+                }
+            });
 
-        // Calibrate reward model — n0body learns what "good" means
-        this._calibrateRewardModel(sessionReward);
+            // Learn grooves and phrases — which patterns worked in which context
+            this._learnGrooves(sessionReward);
+            this._learnPhrases(sessionReward);
 
-        // Collect best LLM decisions as few-shot examples for future prompts
-        this._collectBestDecisions();
+            // Calibrate reward model — n0body learns what "good" means
+            this._calibrateRewardModel(sessionReward);
 
-        // Request end-of-session reflection from Grok
-        this._requestReflection(sessionReward);
+            // Collect best LLM decisions as few-shot examples for future prompts
+            this._collectBestDecisions();
 
-        // Learn mid-session changes
-        this._learnBPMChanges(sessionReward);
-        this._learnScaleChanges(sessionReward);
+            // Learn mid-session changes
+            this._learnBPMChanges(sessionReward);
+            this._learnScaleChanges(sessionReward);
+
+            // The reflection is a network call: not while the page is leaving
+            if (!interrupted) this._requestReflection(sessionReward, heard);
+        }
 
         // Update meta stats
-        var elapsed = Date.now() - this.sessionStart;
         this.knowledge.totalPlayTime += elapsed / 1000 / 60;
         this.knowledge.sessionsPlayed++;
 
@@ -835,6 +915,10 @@
             transitions: this.stats.stateTransitions,
             bpmChanges: this.bpmChangesThisSession || 0,
             scaleChanges: this.scaleChangesThisSession || 0,
+            interrupted: !!interrupted,
+            heard: heard,
+            mind: !!(this.llm && this.llm.sessionMemory && this.llm.sessionMemory.length),
+            seed: this._seed !== undefined ? this._seed : null,
         });
         if (this.knowledge.sessionHistory.length > 50) {
             this.knowledge.sessionHistory.shift();
@@ -849,7 +933,17 @@
         }
 
         // Write session handoff manifest for next session warm start
-        this._writeSessionManifest(elapsed);
+        this._writeSessionManifest(elapsed, interrupted);
+
+        logDecision({
+            kind: 'set', set: this.knowledge.sessionsPlayed, minutes: Math.round(elapsed / 6000) / 10,
+            mood: this.currentMood, scale: this.currentScaleName, bpm: this.currentBPM,
+            reward: sessionReward, heard: heard, interrupted: !!interrupted,
+            mind: !!(this.llm && this.llm.sessionMemory && this.llm.sessionMemory.length),
+            seed: this._seed !== undefined ? this._seed : null,
+        });
+
+        this._stopListeningNow();
 
         console.log('n0body: session ended (' + formatTimeHMS(elapsed) + ')');
         console.log('n0body: transitions=' + this.stats.stateTransitions + ' drums=' + this.stats.drumsPlayed + ' synth=' + this.stats.synthNotesPlayed);
@@ -857,12 +951,12 @@
     };
 
     // Write session-manifest.json to localStorage for next session
-    N0body.prototype._writeSessionManifest = function(elapsed) {
+    N0body.prototype._writeSessionManifest = function(elapsed, interrupted) {
         try {
             var manifest = {
                 session_id: Date.now().toString(36),
                 timestamp: new Date().toISOString(),
-                session_interrupted: false,
+                session_interrupted: !!interrupted,
                 current_musical_state: {
                     bpm: this.currentBPM,
                     key: this.currentScaleName,
@@ -876,7 +970,7 @@
                     session_duration_min: Math.round(elapsed / 60000),
                 },
             };
-            localStorage.setItem('n0body_session_manifest', JSON.stringify(manifest));
+            localStorage.setItem(MANIFEST_KEY, JSON.stringify(manifest));
             console.log('[n0body] session manifest written');
         } catch (e) {
             console.warn('[n0body] manifest write failed:', e);
@@ -921,7 +1015,7 @@
         var mustTransition = timeInState >= stateConfig.maxDuration;
         var checkChance = mustTransition ? 1.0 : Math.min(0.4, (timeInState - minDur) / maxDur);
 
-        if (Math.random() > checkChance) return;
+        if (rng() > checkChance) return;
 
         var adjusted = this._adjustTransitionsWithLearning(stateConfig.transitions);
         var nextState = weightedChoice(adjusted);
@@ -1071,7 +1165,7 @@
         var learned = this.knowledge.drums[state] || {};
 
         // Exploration: random from pads with non-zero weight
-        if (Math.random() < this.getExplorationRate()) {
+        if (rng() < this.getExplorationRate()) {
             var availablePads = [];
             for (var p = 1; p <= 8; p++) {
                 if (padWeights[p] > 0) availablePads.push(p);
@@ -1121,7 +1215,7 @@
             if (!range) return 0.5;
             return randomBetween(range.min, range.max);
         }
-        var value = fxPref.preferred + (Math.random() - 0.5) * fxPref.variance * 2;
+        var value = fxPref.preferred + (rng() - 0.5) * fxPref.variance * 2;
         return clamp(value, 0, 1);
     };
 
@@ -1130,7 +1224,7 @@
         if (!bpmPref) return Math.round(randomBetween(this.config.tempo.bpm.min, this.config.tempo.bpm.max));
 
         // Exploration vs exploitation
-        if (Math.random() < this.getExplorationRate()) {
+        if (rng() < this.getExplorationRate()) {
             // Explore: random BPM in valid range
             return Math.round(randomBetween(this.config.tempo.bpm.min, this.config.tempo.bpm.max));
         }
@@ -1139,7 +1233,7 @@
         // Variance decreases with experience (more confident style)
         var experienceFactor = Math.max(0.5, 1 - (this.knowledge.sessionsPlayed / 100));
         var effectiveVariance = bpmPref.variance * experienceFactor;
-        var bpm = bpmPref.preferred + (Math.random() - 0.5) * effectiveVariance * 2;
+        var bpm = bpmPref.preferred + (rng() - 0.5) * effectiveVariance * 2;
         return Math.round(clamp(bpm, this.config.tempo.bpm.min, this.config.tempo.bpm.max));
     };
 
@@ -1205,7 +1299,7 @@
 
         // Play an opening synth note immediately
         var openingNote = this._chooseSynthNote();
-        MK1.synth.play(openingNote, randomBetween(2, 4));
+        playSynth(openingNote, randomBetween(2, 4));
         this.stats.synthNotesPlayed++;
 
         // Program groove after sequencer has had time to initialize
@@ -1223,7 +1317,7 @@
         var self = this;
 
         // Exploration vs exploitation
-        if (Math.random() < this.getExplorationRate()) {
+        if (rng() < this.getExplorationRate()) {
             return randomFrom(scaleNames);
         }
 
@@ -1259,7 +1353,7 @@
         if (!waveformPref) return randomFrom(this.config.waveforms);
 
         // Exploration vs exploitation
-        if (Math.random() < this.getExplorationRate()) {
+        if (rng() < this.getExplorationRate()) {
             return randomFrom(this.config.waveforms);
         }
 
@@ -1292,14 +1386,14 @@
         }
 
         // Exploration vs exploitation
-        if (Math.random() < this.getExplorationRate()) {
+        if (rng() < this.getExplorationRate()) {
             return randomBetween(durPref.min, durPref.max);
         }
 
         // Use learned preference with variance (decreases with experience)
         var experienceFactor = Math.max(0.5, 1 - (this.knowledge.sessionsPlayed / 100));
         var effectiveVariance = durPref.variance * experienceFactor;
-        var duration = durPref.preferred + (Math.random() - 0.5) * effectiveVariance * 2;
+        var duration = durPref.preferred + (rng() - 0.5) * effectiveVariance * 2;
         return clamp(duration, durPref.min, durPref.max);
     };
 
@@ -1582,7 +1676,7 @@
 
     // End-of-session reflection + guideline synthesis (SCOPE-inspired)
     // Two outputs: (1) reflection for self-awareness, (2) evolved guidelines for prompt
-    N0body.prototype._requestReflection = function(sessionReward) {
+    N0body.prototype._requestReflection = function(sessionReward, heard) {
         if (!this.llm || !this.llm.enabled || !this.llm.apiKey) return;
 
         var self = this;
@@ -1601,6 +1695,14 @@
 
         var prompt = 'Session ended (score: ' + sessionReward.toFixed(1) + ').\n\n' +
             'Execution trace:\n' + traces + '\n\n';
+
+        if (heard) {
+            prompt += 'What the set sounded like, measured on the output:\n' +
+                '- peak against the quiet parts: ' + (heard.contrast !== null ? heard.contrast + '× as loud' : 'not enough of both to compare') + '\n' +
+                '- hits on the grid: ' + (heard.onGrid !== null ? Math.round(heard.onGrid * 100) + '%' : 'too few hits to tell') + '\n' +
+                '- dead air: ' + Math.round(heard.silence * 100) + '% of the time\n' +
+                '- low end ' + Math.round(heard.low * 100) + '%, air ' + Math.round(heard.high * 100) + '%, against the ceiling ' + Math.round(heard.pinned * 100) + '% of the time\n\n';
+        }
 
         if (existingGuidelines) {
             prompt += 'Your current guidelines (from previous sessions):\n- ' + existingGuidelines + '\n\n';
@@ -1796,17 +1898,13 @@
     };
 
     // ========== SESSION REWARD CALCULATION ==========
-    N0body.prototype._calculateSessionReward = function() {
+    N0body.prototype._calculateSessionReward = function(heard) {
         var elapsed = (Date.now() - this.sessionStart) / 1000 / 60; // minutes
+        if (elapsed < 2) return null;
+
         var reward = 0;
 
-        // Session length reward (longer = better, up to a point)
-        if (elapsed >= 5) reward += 0.3;
-        if (elapsed >= 15) reward += 0.3;
-        if (elapsed >= 30) reward += 0.2;
-        if (elapsed >= 60) reward += 0.2;
-
-        // Variety reward (used multiple states)
+        // The set had a shape: it went through several states
         var statesVisited = 0;
         var self = this;
         ['intro', 'buildup', 'peak', 'breakdown'].forEach(function(state) {
@@ -1815,15 +1913,247 @@
         if (statesVisited >= 3) reward += 0.3;
         if (statesVisited >= 4) reward += 0.2;
 
-        // Transitions reward
-        if (this.stats.stateTransitions >= 3) reward += 0.2;
-        if (this.stats.stateTransitions >= 6) reward += 0.2;
+        // What it sounded like, when mk-1 lets it listen. These thresholds are a first guess, to be tuned by ear
+        if (heard) {
+            // contrast: the peak louder than the quiet parts
+            if (heard.contrast !== null) {
+                if (heard.contrast > 1.25) reward += 0.4;
+                else if (heard.contrast < 1.0) reward -= 0.3;
+            }
+            // the hits fall on the grid of the tempo
+            if (heard.onGrid !== null) reward += (heard.onGrid - 0.5) * 0.8;
+            // dead air most of the set
+            if (heard.silence > 0.6) reward -= 0.4;
+            // pinned against the ceiling
+            if (heard.pinned > 0.3) reward -= 0.3;
+            // all weight or all air
+            if (heard.low > 0.95 || heard.high > 0.6) reward -= 0.2;
+        }
 
-        // Penalize very short sessions (user stopped early = bad)
-        if (elapsed < 2) reward -= 0.5;
-        if (elapsed < 1) reward -= 0.5;
+        // Its own plans, as they scored along the way
+        if (this.llm && this.llm.sessionMemory) {
+            var scored = this.llm.sessionMemory.filter(function(m) { return typeof m.outcomeReward === 'number'; });
+            if (scored.length >= 2) {
+                var avg = scored.reduce(function(sum, m) { return sum + m.outcomeReward; }, 0) / scored.length;
+                reward += clamp(avg * 0.2, -0.2, 0.4);
+            }
+        }
 
         return clamp(reward, -1, 2);
+    };
+
+    // ========== LISTENING ==========
+    // mk-1 reports its master twice a second (MK1.master.listen). n0body keeps numbers, never sound
+
+    N0body.prototype._startListening = function() {
+        this._ear = { recent: [], onsets: [], byState: {}, reports: 0, pinned: 0 };
+        if (this._stopListening) { this._stopListening(); this._stopListening = null; }
+        if (typeof MK1 === 'undefined' || !MK1.master || !MK1.master.listen) return;
+        var self = this;
+        this._stopListening = MK1.master.listen(function(report) { self._hear(report); });
+    };
+
+    N0body.prototype._stopListeningNow = function() {
+        if (this._stopListening) { this._stopListening(); this._stopListening = null; }
+    };
+
+    N0body.prototype._hear = function(r) {
+        if (!this.isPlaying || !this._ear) return;
+        var ear = this._ear;
+        ear.recent.push(r);
+        if (ear.recent.length > 16) ear.recent.shift();   // 8 seconds
+        for (var i = 0; i < r.onsets.length; i++) ear.onsets.push(r.onsets[i]);
+        if (ear.onsets.length > 96) ear.onsets.splice(0, ear.onsets.length - 96);
+        ear.reports++;
+        if (r.peak >= 0.97) ear.pinned++;
+
+        var st = ear.byState[this.currentState];
+        if (!st) st = ear.byState[this.currentState] = { n: 0, rms: 0, low: 0, high: 0, quiet: 0, grid: 0, gridN: 0 };
+        st.n++;
+        st.rms += r.rms;
+        st.low += r.low;
+        st.high += r.high;
+        // dead air is a half second with nothing in it; the gaps between hits are space, and welcome
+        st.quiet += r.rms < 0.005 ? 1 : 0;
+        var g = this._onGrid(ear.onsets.slice(-12));
+        if (g !== null) { st.grid += g; st.gridN++; }
+    };
+
+    // Share of the gaps between hits that are a whole number of sixteenths at the current tempo.
+    // Heavy swing moves the off sixteenths and reads lower here
+    N0body.prototype._onGrid = function(onsets) {
+        if (!onsets || onsets.length < 4) return null;
+        var sixteenth = 60 / (this.currentBPM || 120) / 4;
+        var hits = 0;
+        var gaps = 0;
+        for (var i = 1; i < onsets.length; i++) {
+            var q = (onsets[i] - onsets[i - 1]) / sixteenth;
+            if (q > 16.5) continue;   // a pause, not a rhythm
+            gaps++;
+            if (Math.round(q) >= 1 && Math.abs(q - Math.round(q)) < 0.25) hits++;
+        }
+        return gaps >= 3 ? hits / gaps : null;
+    };
+
+    // The last 8 seconds, for the mind's prompt and for scoring a plan
+    N0body.prototype._listen = function() {
+        var ear = this._ear;
+        if (!ear || ear.recent.length < 4) return null;
+        var n = ear.recent.length;
+        var rms = 0, low = 0, high = 0, quiet = 0, space = 0, peak = 0, first = 0, second = 0;
+        ear.recent.forEach(function(r, i) {
+            rms += r.rms; low += r.low; high += r.high; space += r.quiet;
+            if (r.rms < 0.005) quiet++;
+            if (r.peak > peak) peak = r.peak;
+            if (i < n / 2) first += r.rms; else second += r.rms;
+        });
+        var span = ear.recent[n - 1].t - ear.recent[0].t + 0.5;
+        var since = ear.recent[0].t - 0.5;
+        var hits = ear.onsets.filter(function(t) { return t >= since; });
+        var barSec = 60 / (this.currentBPM || 120) * 4;
+        var sessionRms = 0, sessionN = 0;
+        for (var k in ear.byState) { sessionRms += ear.byState[k].rms; sessionN += ear.byState[k].n; }
+        return {
+            level: rms / n,
+            levelDb: Math.round(20 * Math.log10(Math.max(1e-5, rms / n))),
+            peak: peak,
+            low: low / n,
+            high: high / n,
+            silence: quiet / n,
+            space: space / n,
+            hitsPerBar: span > 0 ? hits.length / span * barSec : 0,
+            onGrid: this._onGrid(hits),
+            rising: first > 0 ? second / first : 1,
+            vsSet: sessionN > 0 && sessionRms > 0 ? (rms / n) / (sessionRms / sessionN) : 1,
+        };
+    };
+
+    // How the last 8 seconds fit the state they belong to: −1 to 2, same scale as evaluateReward
+    N0body.prototype._earScore = function(state) {
+        var h = this._listen();
+        if (!h) return null;
+        var score = 0;
+        var silenceAllowed = { intro: 0.7, buildup: 0.4, peak: 0.2, breakdown: 0.7, outro: 0.8 }[state] || 0.5;
+        score += h.silence > silenceAllowed ? -0.5 : 0.3;
+        if (h.onGrid !== null) score += h.onGrid - 0.5;
+        if (h.peak >= 0.97 && h.level > 0.5) score -= 0.3;
+        if (h.low > 0.95 || h.high > 0.6) score -= 0.2;
+        if (state === 'peak' && h.vsSet > 1.15) score += 0.3;
+        if ((state === 'breakdown' || state === 'intro' || state === 'outro') && h.vsSet < 0.9) score += 0.3;
+        if (state === 'buildup' && h.rising > 1.1) score += 0.2;
+        return clamp(score, -1, 2);
+    };
+
+    N0body.prototype._earSessionSummary = function() {
+        var ear = this._ear;
+        if (!ear || ear.reports < 20) return null;
+        var n = 0, low = 0, high = 0, quiet = 0, grid = 0, gridN = 0;
+        var states = {};
+        for (var k in ear.byState) {
+            var st = ear.byState[k];
+            n += st.n; low += st.low; high += st.high; quiet += st.quiet; grid += st.grid; gridN += st.gridN;
+            states[k] = st.n ? st.rms / st.n : 0;
+        }
+        var loud = states.peak;
+        var soft = [states.intro, states.breakdown].filter(function(v) { return v > 0; });
+        var softAvg = soft.length ? soft.reduce(function(a, c) { return a + c; }, 0) / soft.length : 0;
+        var round = function(v) { return Math.round(v * 100) / 100; };
+        return {
+            contrast: loud > 0 && softAvg > 0 ? round(loud / softAvg) : null,
+            onGrid: gridN > 0 ? round(grid / gridN) : null,
+            silence: round(quiet / n),
+            low: round(low / n),
+            high: round(high / n),
+            pinned: round(ear.pinned / ear.reports),
+        };
+    };
+
+    // ========== THE LISTENER'S WORD ==========
+    // After a set, whoever was listening can say "more of this" or "not this". It weighs more than any number above
+
+    N0body.prototype._rememberLastSet = function() {
+        var self = this;
+        var grooves = {};
+        (this._grooveRewards || []).forEach(function(e) {
+            grooves[e.context + '::' + self._grooveKey(e.groove)] = { context: e.context, key: self._grooveKey(e.groove) };
+        });
+        var phrases = {};
+        (this._phraseRewardsSession || []).forEach(function(e) {
+            var key = e.notes.map(function(n) { return n.note; }).join('-');
+            phrases[e.context + '::' + key] = { context: e.context, key: key };
+        });
+        this._lastSet = {
+            mood: this.currentMood, scale: this.currentScaleName, bpm: this.currentBPM, waveform: this.currentWaveform,
+            grooves: Object.keys(grooves).map(function(k) { return grooves[k]; }),
+            phrases: Object.keys(phrases).map(function(k) { return phrases[k]; }),
+            rated: false,
+        };
+    };
+
+    N0body.prototype.rateLastSet = function(value) {
+        var last = this._lastSet;
+        if (!last || last.rated || this.isPlaying) return false;
+        var h = value > 0 ? 1 : -1;
+        var k = this.knowledge;
+        var lr = getLearningRate(k.sessionsPlayed);
+        var self = this;
+
+        if (k.scales && k.scales[last.scale]) {
+            k.scales[last.scale].weight = clamp(k.scales[last.scale].weight + lr * h * 1.5, 0.3, 3.0);
+        }
+        if (k.bpm && k.bpm[last.mood]) {
+            if (h > 0) k.bpm[last.mood].preferred += (last.bpm - k.bpm[last.mood].preferred) * Math.min(1, lr * 1.5);
+            else k.bpm[last.mood].variance = Math.min(20, k.bpm[last.mood].variance * 1.1);
+        }
+        if (k.synth && k.synth.waveforms && k.synth.waveforms[last.waveform] !== undefined) {
+            k.synth.waveforms[last.waveform] = clamp(k.synth.waveforms[last.waveform] + lr * h, 0.3, 3.0);
+        }
+        last.grooves.forEach(function(g) {
+            (k.grooveMemory[g.context] || []).forEach(function(entry) {
+                if (self._grooveKey(entry.pattern) !== g.key) return;
+                entry.reward = clamp(entry.reward + 0.6 * h, -1, 3);
+                if (h < 0 && entry.reward < -0.3) {
+                    if (!k.grooveRejected) k.grooveRejected = [];
+                    if (k.grooveRejected.indexOf(g.key) === -1) k.grooveRejected.push(g.key);
+                }
+            });
+        });
+        last.phrases.forEach(function(ph) {
+            (k.phraseMemory[ph.context] || []).forEach(function(entry) {
+                var key = entry.notes.map(function(n) { return n.note; }).join('-');
+                if (key !== ph.key) return;
+                entry.reward = clamp(entry.reward + 0.6 * h, -1, 3);
+            });
+        });
+        var history = k.sessionHistory;
+        if (history && history.length) history[history.length - 1].rating = h;
+
+        last.rated = true;
+        saveKnowledge(k);
+        logDecision({ kind: 'rating', set: k.sessionsPlayed, rating: h });
+        console.log('n0body: the last set was rated ' + (h > 0 ? 'more of this' : 'not this'));
+        return true;
+    };
+
+    N0body.prototype.seed = function(n) {
+        if (n === null || n === undefined) { rng = Math.random; this._seed = undefined; return null; }
+        this._seed = n | 0;
+        rng = seededRng(this._seed);
+        return this._seed;
+    };
+
+    N0body.prototype.getDecisionLog = function() { return readDecisionLog(); };
+
+    // While a pattern written by the mind is running, habit keeps its hands off the sequencer
+    N0body.prototype._mindHolds = function() {
+        return !!(this.llm && this.llm.enabled && this._llmHoldUntil && Date.now() < this._llmHoldUntil);
+    };
+
+    N0body.prototype._clearKeysRow = function() {
+        if (!this._keysRowActive) return;
+        this._keysRowActive = false;
+        if (typeof MK1 === 'undefined' || !MK1.sequencer.setNote) return;
+        for (var step = 1; step <= 16; step++) MK1.sequencer.setNote(step, null);
     };
 
     // ========== LOOPS ==========
@@ -1889,6 +2219,15 @@
             this.llm.maybeConsult();
         }
 
+        // What it learns note by note is saved once a minute, not only when the set ends
+        this._checkpointCounter = (this._checkpointCounter || 0) + 1;
+        if (this._checkpointCounter >= 300) {
+            this._checkpointCounter = 0;
+            saveKnowledge(this.knowledge);
+        }
+
+        if (this._keysRowActive && !this._mindHolds()) this._clearKeysRow();
+
         // Track groove quality every ~5 seconds (every 25 ticks at 200ms)
         if (!this._grooveTrackCounter) this._grooveTrackCounter = 0;
         this._grooveTrackCounter++;
@@ -1914,7 +2253,7 @@
             restChance = Math.min(0.95, restChance + 0.15);
         }
         restChance = Math.max(0.1, Math.min(0.95, restChance));
-        if (Math.random() < restChance) {
+        if (rng() < restChance) {
             this._trackEnergy('rest');
             return;
         }
@@ -1930,7 +2269,7 @@
 
         // OPTIMIZATION: Only 1 action per tick to prevent audio overload
         // Weighted random selection: drums most likely, then sequencer, then occasional BPM/waveform
-        var roll = Math.random();
+        var roll = rng();
         if (roll < 0.70) {
             this._maybePlayDrum();
         } else if (roll < 0.85) {
@@ -1958,7 +2297,7 @@
         if (this.previousState) {
             var crashTransitions = ['buildup_to_peak', 'breakdown_to_buildup', 'breakdown_to_peak'];
             var transition = this.previousState + '_to_' + newState;
-            if (crashTransitions.indexOf(transition) !== -1 && Math.random() < 0.7) {
+            if (crashTransitions.indexOf(transition) !== -1 && rng() < 0.7) {
                 MK1.drums.hit(7);  // Cymbal crash
                 console.log('n0body: crash on ' + transition);
             }
@@ -1976,9 +2315,12 @@
         this._currentPhrase = null;
         this._phraseRepeats = 0;
 
+        // The mind wrote the pattern that is playing: the state changes, its pattern stays until its next plan
+        var held = this._mindHolds() && newState !== 'outro';
+
         // In breakdown: strip drums to a minimal anchor — synth is the protagonist
         // but rhythm never fully disappears (the kick gives pulse)
-        if (newState === 'breakdown') {
+        if (newState === 'breakdown' && !held) {
             // Clear everything first
             for (var t = 1; t <= 8; t++) {
                 for (var s = 1; s <= 16; s++) {
@@ -1996,7 +2338,7 @@
         }
 
         // Apply groove for the new state
-        if (newState !== 'breakdown') {
+        if (newState !== 'breakdown' && !held) {
             var stateConfNew = this.stateConfig[newState];
             if (stateConfNew.sequencer.active) {
                 // Gradual layer introduction from sparse states
@@ -2025,7 +2367,7 @@
         if (Date.now() - this.lastBPMChangeTime < 30000) return;
 
         // Convert chance per minute to per-tick (tick is ~100ms)
-        if (Math.random() > chance / 600) return;
+        if (rng() > chance / 600) return;
 
         var currentBPM = this.currentBPM;
 
@@ -2113,7 +2455,7 @@
         if (Date.now() - (this.lastWaveformChangeTime || 0) < 20000) return;
 
         // Convert chance per minute to per-tick (tick is ~100ms)
-        if (Math.random() > chance / 600) return;
+        if (rng() > chance / 600) return;
 
         var currentWaveform = this.currentWaveform;
         var options = this.config.waveforms.filter(function(w) { return w !== currentWaveform; });
@@ -2143,7 +2485,7 @@
         if (validTransitions.indexOf(transition) === -1) return;
 
         // Check probability
-        if (Math.random() > this.config.scaleChangeChance) return;
+        if (rng() > this.config.scaleChangeChance) return;
 
         // Get related scales
         var related = RELATED_SCALES[this.currentScaleName];
@@ -2187,9 +2529,9 @@
         var stateConf = this.stateConfig[this.currentState];
         // Apply director density modifier and supervisor polyphony scale
         var probability = stateConf.drums.probability * (this._drumDensityModifier || 1.0) * (this._supervisorPolyphonyScale || 1.0);
-        if (Math.random() < probability) {
+        if (rng() < probability) {
             var pad = this._chooseDrumPad();
-            MK1.drums.hit(pad);
+            MK1.drums.hit(pad, randomBetween(0.55, 1));
             this._lastDrumTime = now;
             this.stats.drumsPlayed++;
             this._learn({ type: 'drum', pad: pad });
@@ -2215,7 +2557,7 @@
                 // Intro: long textural notes — always play, spacing provides the sparseness
                 var introNote = this._chooseSynthNote();
                 var introDuration = randomBetween(2, 5);
-                MK1.synth.play(introNote, introDuration);
+                playSynth(introNote, introDuration);
                 this.stats.synthNotesPlayed++;
                 this._learn({ type: 'synth', note: introNote });
                 this._trackEnergy('synth');
@@ -2225,14 +2567,19 @@
                 return;
             case 'outro':
                 // Outro: one long sustained note every 4-8 bars, fading
-                if (Math.random() < 0.15) {
+                if (rng() < 0.15) {
                     var outroNote = this._chooseSynthNote();
-                    MK1.synth.play(outroNote, randomBetween(2, 5));
+                    playSynth(outroNote, randomBetween(2, 5));
                     this.stats.synthNotesPlayed++;
                     this._trackAction({ type: 'synth', note: outroNote, duration: 3 });
                 }
                 this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, barMs * randomFrom([4, 4, 8, 8]));
                 return;
+        }
+
+        if (this._keysRowActive && this._mindHolds()) {
+            this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, barMs);
+            return;
         }
 
         // For buildup/peak/breakdown: play phrases, not single notes
@@ -2260,7 +2607,7 @@
         var memory = this.knowledge.phraseMemory[contextKey];
         var rejected = this.knowledge.phraseRejected || [];
 
-        if (memory && memory.length > 0 && Math.random() >= this.getExplorationRate()) {
+        if (memory && memory.length > 0 && rng() >= this.getExplorationRate()) {
             // Weight by reward
             var weights = {};
             for (var i = 0; i < memory.length; i++) {
@@ -2275,7 +2622,7 @@
                 var learned = memory[chosen];
 
                 // With experience, mutate favorite phrases
-                if (this.knowledge.sessionsPlayed > 15 && Math.random() < 0.3) {
+                if (this.knowledge.sessionsPlayed > 15 && rng() < 0.3) {
                     notes = this._mutatePhrase(learned.notes, stateConf);
                     console.log('n0body: mutated phrase (' + contextKey + ')');
                 } else {
@@ -2297,7 +2644,7 @@
             }
 
             // Developing+: mutate the new phrase occasionally
-            if (this.knowledge.sessionsPlayed > 30 && Math.random() < 0.3) {
+            if (this.knowledge.sessionsPlayed > 30 && rng() < 0.3) {
                 notes = this._mutatePhrase(notes, stateConf);
             }
         }
@@ -2324,7 +2671,7 @@
         var notes = JSON.parse(JSON.stringify(original));
         var idx = randomIntBetween(0, notes.length - 1);
 
-        if (Math.random() < 0.7) {
+        if (rng() < 0.7) {
             // Change pitch — stepwise from current note
             notes[idx].note = this._chooseSynthNote();
         } else {
@@ -2351,8 +2698,8 @@
             playChance = (this._synthPresenceModifier || 1.0) * (this._supervisorPolyphonyScale || 1.0);
         }
 
-        if (Math.random() < playChance) {
-            MK1.synth.play(noteData.note, noteData.duration);
+        if (rng() < playChance) {
+            playSynth(noteData.note, noteData.duration);
             this.stats.synthNotesPlayed++;
             this._learn({ type: 'synth', note: noteData.note });
             this._trackEnergy('synth');
@@ -2395,7 +2742,7 @@
         // 30% on-beat (weight, Massive Attack) — synth lands with kicks
         // 20% erratic (Burial) — random offset, handmade feel
         if (this.currentState === 'buildup' || this.currentState === 'peak') {
-            var feel = Math.random();
+            var feel = rng();
             if (feel < 0.5) {
                 gridSpacing += beatMs * 0.5;         // offbeat — groove
             } else if (feel >= 0.8) {
@@ -2420,9 +2767,10 @@
 
         var stateConf = this.stateConfig[this.currentState];
         if (!stateConf.sequencer.active) return;
+        if (this._mindHolds()) return;
 
         // 15% chance: intentional mute/unmute as expressive gesture
-        if (Math.random() < 0.15) {
+        if (rng() < 0.15) {
             this._intentionalMute();
             this._lastSeqTime = now;
             return;
@@ -2453,7 +2801,7 @@
 
         // PHASE 1: Try learned grooves (exploitation)
         var memory = this.knowledge.grooveMemory[contextKey];
-        if (memory && memory.length > 0 && Math.random() >= this.getExplorationRate()) {
+        if (memory && memory.length > 0 && rng() >= this.getExplorationRate()) {
             // Weight by reward — favorites get picked more
             var weights = {};
             for (var i = 0; i < memory.length; i++) {
@@ -2468,7 +2816,7 @@
                 var learned = memory[parseInt(chosen)];
 
                 // With experience, mutate favorites instead of playing verbatim
-                if (this.knowledge.sessionsPlayed > 15 && Math.random() < 0.3) {
+                if (this.knowledge.sessionsPlayed > 15 && rng() < 0.3) {
                     groove = this._mutateGroove(learned.pattern);
                     console.log('n0body: playing mutated groove (' + contextKey + ')');
                 } else {
@@ -2487,10 +2835,10 @@
             // Newborns (sessions < 10): play presets as-is (copying/imitation)
             // Learning (10-30): occasionally mutate a preset
             // Developing+ (30+): frequently mutate
-            if (this.knowledge.sessionsPlayed > 30 && Math.random() < 0.4) {
+            if (this.knowledge.sessionsPlayed > 30 && rng() < 0.4) {
                 groove = this._mutateGroove(groove);
                 console.log('n0body: exploring mutated preset (' + state + ')');
-            } else if (this.knowledge.sessionsPlayed > 10 && Math.random() < 0.2) {
+            } else if (this.knowledge.sessionsPlayed > 10 && rng() < 0.2) {
                 groove = this._mutateGroove(groove);
                 console.log('n0body: exploring variation (' + state + ')');
             }
@@ -2512,9 +2860,22 @@
             if (!groove.hasOwnProperty(track)) continue;
             var patternName = groove[track];
             var pattern = DRUM_PATTERNS[patternName];
+            var trackNum = parseInt(track);
+
+            // a groove the mind wrote is remembered by its steps: 'grok_kick_X...x...'
+            if (!pattern && typeof patternName === 'string' && patternName.indexOf('grok_') === 0) {
+                var written = patternName.substring(patternName.lastIndexOf('_') + 1);
+                if (written.length >= 1 && /^[xX1.\-0]+$/.test(written)) {
+                    for (var w = 0; w < 16; w++) {
+                        var c = written[w % written.length];
+                        MK1.sequencer.setStep(trackNum, w + 1, c === 'x' || c === 'X' || c === '1');
+                        if (c === 'X' && MK1.sequencer.setAccent) MK1.sequencer.setAccent(trackNum, w + 1, true);
+                    }
+                }
+                continue;
+            }
             if (!pattern) continue;
 
-            var trackNum = parseInt(track);
             for (var step = 0; step < 16; step++) {
                 MK1.sequencer.setStep(trackNum, step + 1, pattern[step] === 1);
             }
@@ -2528,7 +2889,7 @@
         var mutations = randomIntBetween(1, 2);
 
         for (var m = 0; m < mutations; m++) {
-            var roll = Math.random();
+            var roll = rng();
 
             if (roll < 0.4) {
                 // Swap a track's pattern for a different one of the same instrument family
@@ -2606,6 +2967,7 @@
 
         setTimeout(function() {
             self._isMuted = false;
+            if (!self.isPlaying || self._mindHolds()) return;
             // Bring back a groove preset — the return is the impact
             self._applyGroovePreset();
             console.log('n0body: groove restored');
@@ -2821,6 +3183,8 @@
             stats: this.stats,
             bpmChanges: this.bpmChangesThisSession || 0,
             scaleChanges: this.scaleChangesThisSession || 0,
+            canRate: !!(this._lastSet && !this._lastSet.rated && !this.isPlaying),
+            hearing: !!this._stopListening,
             experience: { sessions: this.knowledge.sessionsPlayed, totalMinutes: Math.round(this.knowledge.totalPlayTime), level: getLevel(this.knowledge.sessionsPlayed) }
         };
     };
@@ -3034,15 +3398,25 @@
                     // mk-1 tracks: 1=kick, 2=snare, 3=hihat, 4=clap, 5=tom1, 6=perc, 7=cymbal, 8=rim
                     var tracks = { kick: 1, snare: 2, hihat: 3, clap: 4, tom1: 5, perc: 6, cymbal: 7, rim: 8 };
                     var patternsApplied = [];
+                    if (!pattern || typeof pattern !== 'object') return false;
+                    if (pattern.hihat === undefined && pattern.hat !== undefined) pattern.hihat = pattern.hat;
+                    if (pattern.tom1 === undefined && pattern.tom !== undefined) pattern.tom1 = pattern.tom;
                     for (var drum in pattern) {
                         if (tracks[drum] !== undefined) {
                             var steps = pattern[drum];
                             if (typeof steps === 'string') {
-                                steps = steps.split('').map(function(c) { return c === 'x' || c === '1' ? 1 : 0; });
+                                // X is an accent, x a hit; anything else rests
+                                steps = steps.replace(/\s/g, '').split('').map(function(c) { return c === 'X' ? 2 : (c === 'x' || c === '1') ? 1 : 0; });
                             }
-                            for (var i = 0; i < 16 && i < steps.length; i++) {
-                                MK1.sequencer.setStep(tracks[drum], i + 1, steps[i] === 1);
+                            if (!Array.isArray(steps) || steps.length === 0) continue;
+                            // a bar is 16 steps: a shorter figure repeats to fill it, so nothing stale is left behind
+                            var full = [];
+                            for (var i = 0; i < 16; i++) full.push(steps[i % steps.length] || 0);
+                            for (var j = 0; j < 16; j++) {
+                                MK1.sequencer.setStep(tracks[drum], j + 1, full[j] > 0);
+                                if (full[j] === 2 && MK1.sequencer.setAccent) MK1.sequencer.setAccent(tracks[drum], j + 1, true);
                             }
+                            pattern[drum] = full.map(function(v) { return v === 2 ? 'X' : v ? 'x' : '.'; }).join('');
                             patternsApplied.push(drum);
                         }
                     }
@@ -3064,6 +3438,10 @@
                         self._currentGrooveContext = self.currentState + '_' + (self.currentMood || 'neutral');
                         self._currentGrooveStartTime = Date.now();
 
+                        // habit leaves the sequencer alone until the next plan has had time to arrive
+                        self._llmHoldUntil = Date.now() + ((self.llm && self.llm.consultInterval) || 180000) + 30000;
+                        if (!MK1.sequencer.isPlaying()) MK1.sequencer.start();
+
                         return true;
                     }
                     return false;
@@ -3073,10 +3451,12 @@
                     if (typeof MK1 === 'undefined') return false;
                     // phrase: ["C4", "E4", "G4"] or [{ note: "C4", duration: 0.25, delay: 0 }, ...]
                     if (!Array.isArray(phrase) || phrase.length === 0) return false;
-                    var normalizedPhrase = phrase.map(function(n, i) {
-                        if (typeof n === 'string') return { note: n, duration: 0.25, delay: i * 0.3 };
-                        return { note: n.note, duration: n.duration || 0.25, delay: n.delay !== undefined ? n.delay : i * 0.3 };
+                    var eighth = 60 / (self.currentBPM || 120) / 2;
+                    var normalizedPhrase = phrase.filter(function(n) { return n && (typeof n === 'string' || n.note); }).map(function(n, i) {
+                        if (typeof n === 'string') return { note: n, duration: 0.25, delay: i * eighth };
+                        return { note: n.note, duration: n.duration || 0.25, delay: n.delay !== undefined ? n.delay : i * eighth };
                     });
+                    if (normalizedPhrase.length === 0) return false;
                     // Clear any pending phrase timeouts before scheduling new ones
                     if (self._phraseTimeouts) {
                         self._phraseTimeouts.forEach(function(id) { clearTimeout(id); });
@@ -3084,7 +3464,7 @@
                     self._phraseTimeouts = [];
                     normalizedPhrase.forEach(function(n) {
                         var tid = setTimeout(function() {
-                            if (self.isPlaying) MK1.synth.play(n.note, n.duration);
+                            if (self.isPlaying) playSynth(n.note, n.duration, n.velocity);
                         }, n.delay * 1000);
                         self._phraseTimeouts.push(tid);
                     });
@@ -3116,20 +3496,69 @@
                     if (typeof MK1 === 'undefined') return false;
                     // mk-1 drum mapping: 1-indexed
                     var drumMap = { kick: 1, snare: 2, hihat: 3, clap: 4, tom1: 5, perc: 6, cymbal: 7, rim: 8 };
+                    drumMap.hat = 3;
+                    drumMap.tom = 5;
                     var toHit = [];
+                    var velocity = {};
                     if (typeof drums === 'string') toHit = [drums];
                     else if (Array.isArray(drums)) toHit = drums;
-                    else if (typeof drums === 'object') toHit = Object.keys(drums).filter(function(k) { return drums[k]; });
-                    toHit.forEach(function(d) { if (drumMap[d] !== undefined) MK1.drums.hit(drumMap[d]); });
+                    else if (drums && typeof drums === 'object') {
+                        toHit = Object.keys(drums).filter(function(k) { return drums[k]; });
+                        // { kick: 0.6 } is a softer hit; { kick: true } a full one
+                        toHit.forEach(function(k) { if (typeof drums[k] === 'number') velocity[k] = clamp(drums[k], 0.05, 1); });
+                    }
+                    toHit = toHit.filter(function(d) { return drumMap[d] !== undefined; });
+                    toHit.forEach(function(d) { MK1.drums.hit(drumMap[d], velocity[d]); });
                     if (toHit.length > 0) { console.log('[n0body director] hit: ' + toHit.join('+')); return true; }
                     return false;
                 },
 
                 setSynthEnvelope: function(config) {
-                    if (typeof MK1 === 'undefined') return false;
-                    if (config.attack !== undefined) MK1.synth.setAttack(config.attack);
-                    if (config.release !== undefined) MK1.synth.setRelease(config.release);
+                    if (typeof MK1 === 'undefined' || !config || typeof config !== 'object') return false;
+                    if (typeof config.attack === 'number') MK1.synth.setAttack(clamp(config.attack, 0, 1));
+                    if (typeof config.release === 'number') MK1.synth.setRelease(clamp(config.release, 0, 1));
                     console.log('[n0body director] envelope -> attack:' + (config.attack || '-') + ' release:' + (config.release || '-'));
+                    return true;
+                },
+
+                // 0–100: straight to an MPC's 75%, on mk-1's own scheduler
+                setSwing: function(level) {
+                    if (typeof MK1 === 'undefined' || !MK1.sequencer.setSwing || typeof level !== 'number') return false;
+                    MK1.sequencer.setSwing(clamp(level, 0, 100) / 100);
+                    console.log('[n0body director] swing -> ' + level);
+                    return true;
+                },
+
+                // A melody on the sequencer's keys row: it loops with the drums, on the same clock.
+                // { "1": "C3", "7": "Eb3", "11": "G3" } or 16 entries with null for rests
+                setKeysPattern: function(pattern) {
+                    if (typeof MK1 === 'undefined' || !MK1.sequencer.setNote || !pattern) return false;
+                    var notes = [];
+                    for (var i = 0; i < 16; i++) notes.push(null);
+                    if (Array.isArray(pattern)) {
+                        for (var a = 0; a < 16 && a < pattern.length; a++) notes[a] = pattern[a] || null;
+                    } else if (typeof pattern === 'object') {
+                        for (var key in pattern) {
+                            var step = parseInt(key, 10);
+                            if (step >= 1 && step <= 16) notes[step - 1] = pattern[key] || null;
+                        }
+                    } else {
+                        return false;
+                    }
+                    var placed = 0;
+                    for (var st = 0; st < 16; st++) {
+                        var name = typeof notes[st] === 'string' ? mk1Note(notes[st]) : null;
+                        MK1.sequencer.setNote(st + 1, name);
+                        if (name) placed++;
+                    }
+                    self._keysRowActive = placed > 0;
+                    if (placed > 0) {
+                        self._llmHoldUntil = Math.max(self._llmHoldUntil || 0,
+                            Date.now() + ((self.llm && self.llm.consultInterval) || 180000) + 30000);
+                        if (!MK1.sequencer.isPlaying()) MK1.sequencer.start();
+                    }
+                    console.log('[n0body director] keys row -> ' + placed + ' notes');
+                    self._trackPattern('keys', pattern);
                     return true;
                 },
 
@@ -3137,6 +3566,7 @@
 
                 savePattern: function(name) {
                     if (!name) return false;
+                    if (typeof name !== 'string') return false;
                     var pattern = {
                         name: name, timestamp: Date.now(), state: self.currentState, mood: self.currentMood,
                         bpm: self.currentBPM, scale: self.currentScaleName, waveform: self.currentWaveform,
@@ -3155,17 +3585,22 @@
                         return false;
                     }
                     var p = self.knowledge.savedPatterns[name];
-                    if (p.waveform) this.changeWaveform(p.waveform);
-                    if (p.fx && Object.keys(p.fx).length > 0) this.setFX(p.fx);
-                    if (p.drumPattern && Object.keys(p.drumPattern).length > 0) this.setDrumPattern(p.drumPattern);
+                    // directives are called bare from the queue: no `this` to lean on
+                    var d = self.director.directives;
+                    if (p.waveform) d.changeWaveform(p.waveform);
+                    if (p.fx && Object.keys(p.fx).length > 0) d.setFX(p.fx);
+                    if (p.drumPattern && Object.keys(p.drumPattern).length > 0) d.setDrumPattern(p.drumPattern);
                     if (p.energy !== undefined) self._energyModifier = p.energy;
-                    if (p.bpm) this.setBPM(p.bpm);
+                    if (p.bpm) d.setBPM(p.bpm);
                     p.timesUsed = (p.timesUsed || 0) + 1;
                     console.log('[n0body director] RECALLED pattern: ' + name + ' (used ' + p.timesUsed + 'x)');
                     return true;
                 },
 
                 ratePattern: function(name, rating) {
+                    // the mind sends one value: { name, rating }
+                    if (name && typeof name === 'object') { rating = name.rating; name = name.name; }
+                    if (typeof rating !== 'number') return false;
                     if (!self.knowledge.savedPatterns || !self.knowledge.savedPatterns[name]) return false;
                     self.knowledge.savedPatterns[name].rating = clamp(rating, -1, 1);
                     console.log('[n0body director] rated ' + name + ': ' + rating);
@@ -3192,7 +3627,13 @@
                 var action = this.directives[directive.action];
 
                 if (action) {
-                    var result = action(directive.value);
+                    var result = false;
+                    // whatever the mind sends, a malformed action costs that action, never the set
+                    try {
+                        result = action(directive.value);
+                    } catch (e) {
+                        console.warn('[n0body director] ' + directive.action + ' failed:', e.message || e);
+                    }
                     if (result) {
                         self._trackAction({ type: 'directive', action: directive.action, value: directive.value });
                     }
@@ -3387,7 +3828,7 @@
                 '## RESPONSE FORMAT\n\n' +
                 'You create a PLAN for the next 3-5 minutes. Each directive has an "at" field (seconds from now).\n' +
                 'Respond ONLY in valid JSON, no markdown or backticks:\n' +
-                '{"internal_monologue": "your artistic vision for this segment", "plan": [{"at": 0, "action": "setDrumPattern", "value": {"kick": "x...x...", "hihat": "x.x.x.x."}}, {"at": 60, "action": "setEnergy", "value": 70}, {"at": 120, "action": "prepareTransition", "value": "buildup"}], "planDuration": 180}\n\n' +
+                '{"internal_monologue": "your artistic vision for this segment", "plan": [{"at": 0, "action": "setDrumPattern", "value": {"kick": "X...x...x...x...", "hihat": "..x...x...x...x."}}, {"at": 60, "action": "setEnergy", "value": 70}, {"at": 120, "action": "prepareTransition", "value": "buildup"}], "planDuration": 180}\n\n' +
                 'The "at" field is seconds from now (0 = immediate, 60 = in 1 minute, etc).\n' +
                 'planDuration tells n0body how long this plan covers (in seconds).\n\n' +
                 '## AVAILABLE ACTIONS\n\n' +
@@ -3397,23 +3838,28 @@
                 '- prepareTransition: "buildup" | "peak" | "breakdown" | "outro"\n' +
                 '- triggerMoment: "drop" | "breakdown" | "build" | "silence"\n\n' +
                 '**Direct MK-1 control:**\n' +
-                '- setBPM: 60-200 (exact tempo)\n' +
-                '- setDrumPattern: { kick: "x...x...", snare: "....x...", hihat: "x.x.x.x.", clap: "...", tom1: "...", perc: "...", cymbal: "...", rim: "..." } (16 steps, x=hit)\n' +
-                '- hitDrum: "kick" | "snare" | "hihat" | "clap" | "tom1" | "perc" | "cymbal" | "rim"\n' +
-                '- playSynthPhrase: ["C4", "E4", "G4"] (note names C2-C7) or [{"note": "C4", "duration": 0.5}]\n' +
+                '- setBPM: ' + CONFIG.tempo.bpm.min + '-' + CONFIG.tempo.bpm.max + ' (exact tempo; anything outside is clipped)\n' +
+                '- setDrumPattern: { kick: "X...x...x...x...", snare: "....x.......x...", hihat: "..x...x...x...x." } — 16 steps per track: X = accent, x = hit, . = rest. Tracks: kick, snare, hihat, clap, tom1, perc, cymbal, rim. A track you leave out keeps playing what it had; send "................" to silence it. Your pattern stays in the sequencer until your next plan: nothing else will overwrite it\n' +
+                '- setSwing: 0-100 (0 = straight; 50-60 is a clear shuffle)\n' +
+                '- setKeysPattern: {"1": "C3", "7": "Eb3", "11": "G3"} — a melody on the sequencer, step 1-16 → note. It loops in time with the drums until your next plan. Send {} to clear it\n' +
+                '- hitDrum: "kick" | "snare" | "hihat" | "clap" | "tom1" | "perc" | "cymbal" | "rim", or {"snare": 0.4} for a soft hit (0-1)\n' +
+                '- playSynthPhrase: ["C4", "E4", "G4"] (note names C2-C7, played once on eighth notes) or [{"note": "C4", "duration": 0.5}]\n' +
                 '- changeWaveform: "sine" | "square" | "saw" | "triangle" | "pulse" | "noise" | "string" | "voice" | "vocoder"\n' +
                 '- setSynthEnvelope: { attack: 0-1, release: 0-1 }\n' +
-                '- changeScale: "cMinor" | "aMinor" | "dDorian" | "related"\n' +
+                '- changeScale: ' + Object.keys(SCALES).map(function(name) { return '"' + name + '"'; }).join(' | ') + ' | "related"\n' +
                 '- setFX: { reverb: 0.5, delay: 0.3, filter: 0.7, distortion: 0.2, chorus: 0.1, crush: 0 }\n\n' +
                 '**Pattern memory (your learned recipes):**\n' +
                 '- savePattern: "dark_groove_1" (save current setup)\n' +
                 '- recallPattern: "dark_groove_1" (load a saved pattern)\n' +
                 '- ratePattern: { name: "dark_groove_1", rating: 0.8 } (rate -1 to 1)\n\n' +
+                '## LISTENING\n\n' +
+                'You can hear yourself. Each prompt carries what mk-1\'s output sounded like over the last 8 seconds: level, how much of it is low end and how much is air, how much was dead air and how much space there was between hits, how many hits per bar and how many of them fell on the grid. These are measurements of the sound, not of your intentions. If you asked for a sparse intro and it reads as dense, it was dense.\n' +
+                'Nicolás sometimes says "more of this" or "not this" after a set. That word outweighs every number: you will see it next to your recent sets.\n\n' +
                 '## MUSICAL TIPS\n\n' +
                 '**Good drum patterns:**\n' +
-                '- Four on floor: kick "x...x...x...x...", hihat "x.x.x.x.x.x.x.x."\n' +
+                '- Four on floor: kick "X...x...x...x...", hihat "x.x.x.x.x.x.x.x."\n' +
                 '- Breakbeat: kick "x..x..x.x..x..x.", snare "....x.......x..."\n' +
-                '- Minimal: kick "x.......x.......", perc "....x......."\n\n' +
+                '- Minimal: kick "x.......x.......", perc "......x.......x."\n\n' +
                 '**Creating groove:**\n' +
                 '- Consistent patterns build hypnotic feel\n' +
                 '- Small variations keep it human\n' +
@@ -3435,31 +3881,45 @@
                 var context = self.director.getContext();
 
                 try {
+                    var heardBefore = self._listen();
+                    var request = {
+                        model: this.model,
+                        max_tokens: 1024,  // a plan of 4–8 actions with patterns doesn't fit in less
+                        temperature: 0.9,
+                        messages: [
+                            {
+                                role: 'system',
+                                content: this.systemPrompt
+                            },
+                            {
+                                role: 'user',
+                                content: this._buildPrompt(context)
+                            }
+                        ]
+                    };
+                    // the API guarantees an object instead of prose around one
+                    if (!this._noJsonMode) request.response_format = { type: 'json_object' };
+
                     var response = await fetch(this.endpoint, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
                             'Authorization': 'Bearer ' + this.apiKey
                         },
-                        body: JSON.stringify({
-                            model: this.model,
-                            max_tokens: 512,  // More tokens for multi-minute plans
-                            temperature: 0.9,
-                            messages: [
-                                {
-                                    role: 'system',
-                                    content: this.systemPrompt
-                                },
-                                {
-                                    role: 'user',
-                                    content: this._buildPrompt(context)
-                                }
-                            ]
-                        })
+                        body: JSON.stringify(request)
                     });
 
                     if (!response.ok) {
-                        throw new Error('API response ' + response.status);
+                        var why = '';
+                        try {
+                            var problem = await response.json();
+                            why = (problem && problem.error && (problem.error.code || problem.error.message)) || '';
+                        } catch (parseError) { /* no body to read */ }
+                        // a model without JSON mode refuses the field itself: drop it and ask again
+                        if (response.status === 400 && !this._noJsonMode && /response_format/i.test(String(why))) {
+                            this._noJsonMode = true;
+                        }
+                        throw new Error('API response ' + response.status + (why ? ' (' + why + ')' : ''));
                     }
 
                     var data = await response.json();
@@ -3488,6 +3948,9 @@
                     if (this.sessionMemory.length > 0) {
                         var recentActions = self.shortTermMemory.getRecent(10);
                         prevReward = evaluateReward(recentActions, context.currentState, self.knowledge.rewardModel);
+                        // what the plan sounded like counts as much as what was done
+                        var heardScore = self._earScore(context.currentState);
+                        if (heardScore !== null) prevReward = 0.5 * prevReward + 0.5 * heardScore;
                         // Attach reward to previous decision
                         this.sessionMemory[this.sessionMemory.length - 1].outcomeReward = prevReward;
                     }
@@ -3501,7 +3964,7 @@
                         energy: context.stats ? context.stats.energy : null,
                         decision: {
                             monologue: content.internal_monologue,
-                            directives: content.directives
+                            directives: content.plan || content.directives
                         },
                         outcomeReward: null // will be scored at next consult
                     });
@@ -3509,6 +3972,9 @@
                     if (this.sessionMemory.length > 10) {
                         this.sessionMemory.shift();
                     }
+
+                    // stop was pressed while the answer was on its way: the outro is habit's
+                    if (self.isEnding) { content.plan = null; content.directives = null; }
 
                     // Process plan with timed directives
                     if (content.plan && Array.isArray(content.plan)) {
@@ -3571,6 +4037,15 @@
                     // Log internal monologue
                     console.log('[n0body]', content.internal_monologue || '...');
 
+                    var planned = content.plan || content.directives || [];
+                    logDecision({
+                        kind: 'plan', set: self.knowledge.sessionsPlayed + 1, at: context.sessionTime,
+                        state: context.currentState, mood: context.currentMood, bpm: context.currentBPM,
+                        monologue: (content.internal_monologue || '').substring(0, 200),
+                        actions: Array.isArray(planned) ? planned.map(function(d) { return d && d.action; }) : [],
+                        heard: heardBefore, previousScore: prevReward,
+                    });
+
                     self._trackAction({
                         type: 'llm_consult',
                         directives: (content.directives || []).length,
@@ -3605,7 +4080,7 @@
 
             maybeConsult: function() {
                 if (!this.enabled || !this.apiKey || this.consulting) return;
-                if (!self.isPlaying) return;
+                if (!self.isPlaying || self.isEnding) return;
                 if (Date.now() - this.lastConsult < this.consultInterval) return;
                 this.consult();
             },
@@ -3714,8 +4189,9 @@
                         return {
                             duration: Math.round(s.duration) + 'min',
                             scale: s.scale,
-                            mood: s.dominantMood,
-                            peakEnergy: s.peakEnergy
+                            mood: s.mood,
+                            bpm: s.bpm,
+                            listener: s.rating > 0 ? 'more of this' : s.rating < 0 ? 'not this' : 'said nothing'
                         };
                     });
                     summary.recentSessions = recentSessions;
@@ -3843,13 +4319,29 @@
                     prompt += '(calibrated over ' + rm.calibrations + ' sessions)\n\n';
                 }
 
-                // Add musical feedback
+                var heard = self._listen();
                 var feedback = self._getMusicalFeedback();
-                prompt += 'Musical feedback (how you\'re doing):\n';
-                prompt += '- Rhythm consistency: ' + (feedback.rhythmConsistency * 100).toFixed(0) + '%\n';
-                prompt += '- Pattern variety: ' + (feedback.patternVariety * 100).toFixed(0) + '%\n';
-                prompt += '- Energy flow: ' + (feedback.energyFlow * 100).toFixed(0) + '%\n';
-                prompt += '- Transition smoothness: ' + (feedback.transitionSmooth * 100).toFixed(0) + '%\n\n';
+                if (heard) {
+                    var pct = function(v) { return Math.round(v * 100) + '%'; };
+                    prompt += 'What it sounds like right now (mk-1\'s output, last 8 seconds):\n';
+                    prompt += '- Level: ' + heard.levelDb + ' dBFS, peak ' + heard.peak.toFixed(2) + (heard.peak >= 0.97 ? ' (against the ceiling)' : '') + '\n';
+                    prompt += '- Low end: ' + pct(heard.low) + ' of the energy · air (above 4 kHz): ' + pct(heard.high) + '\n';
+                    prompt += '- Dead air: ' + pct(heard.silence) + ' of the time · space between hits: ' + pct(heard.space) + '\n';
+                    prompt += '- Hits per bar: ' + heard.hitsPerBar.toFixed(1) + (heard.onGrid !== null ? ' · on the grid: ' + pct(heard.onGrid) : '') + '\n';
+                    prompt += '- Against the rest of this set: ' + (heard.vsSet > 1.15 ? 'louder' : heard.vsSet < 0.9 ? 'quieter' : 'about the same') + '\n';
+                    prompt += '- Pattern variety: ' + (feedback.patternVariety * 100).toFixed(0) + '% · smooth transitions: ' + (feedback.transitionSmooth * 100).toFixed(0) + '%\n\n';
+                } else {
+                    prompt += 'You can\'t hear the output in this browser. From your own actions:\n';
+                    prompt += '- Rhythm consistency: ' + (feedback.rhythmConsistency * 100).toFixed(0) + '%\n';
+                    prompt += '- Pattern variety: ' + (feedback.patternVariety * 100).toFixed(0) + '%\n';
+                    prompt += '- Energy flow: ' + (feedback.energyFlow * 100).toFixed(0) + '%\n';
+                    prompt += '- Transition smoothness: ' + (feedback.transitionSmooth * 100).toFixed(0) + '%\n\n';
+                }
+
+                var held = self._mindHolds();
+                prompt += 'In the sequencer now: ' + (self._currentDrumPattern && held
+                    ? 'your pattern ' + JSON.stringify(self._currentDrumPattern) + (self._keysRowActive ? ', with your keys row' : '')
+                    : 'a groove from habit (write your own with setDrumPattern)') + '\n\n';
 
                 prompt += 'Current state:\n' + JSON.stringify(context, null, 2);
 
@@ -3885,6 +4377,12 @@
 
         // Expose LLM module for easy access
         window.n0bodyLLM = window.n0body.llm;
+
+        // A tab closed mid-set: what it learned is kept, the set counts as interrupted
+        window.addEventListener('pagehide', function() {
+            var n0 = window.n0body;
+            if (n0 && n0.isPlaying && !n0._sessionClosed) n0._finishSession(true);
+        });
 
         // Listen for supervisor state changes to adjust behavior
         window.addEventListener('n0body-supervisor-state', function(e) {

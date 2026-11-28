@@ -83,6 +83,49 @@ One loop. Groq directs, code executes and learns, Groq sees what
 code learned, adjusts direction. Not two systems — one musician
 with a mind (Groq) and muscle memory (code).
 
+Both play at once. Habit (the code) ticks every 200 ms and plays with or
+without a key. The mind plans on top, every 2–5 minutes. When the mind writes
+a drum pattern or a keys row, habit keeps its hands off the sequencer until the
+mind's next plan has had time to arrive (`_mindHolds`, plan length + 30 s).
+Without the hold, habit's groove change every 8–16 bars would overwrite it.
+The outro is always habit's: stop cancels the plan and releases the hold.
+
+## Listening
+
+n0body hears what it plays. `MK1.master.listen(fn)` (mk-1's
+listener-processor.js, after the limiter) reports twice a second: level, peak,
+share of energy below 150 Hz and above 4 kHz, the space between hits and the
+time of each hit. n0body keeps numbers, never sound:
+
+- `_listen()` — the last 8 seconds: level, low end, air, dead air, space,
+  hits per bar, share of hits on the sixteenth grid of the tempo, louder or
+  quieter than the rest of the set. Goes into every prompt.
+- `_earScore(state)` — how those 8 seconds fit the state. Half of the score of
+  each plan (the other half is `evaluateReward` on its own actions).
+- `_earSessionSummary()` — the whole set: peak against the quiet parts, on the
+  grid, dead air, balance, time against the ceiling. Feeds the set's reward.
+
+If mk-1 has no `master.listen` (an older mk-1, or no AudioWorklet), n0body plays
+deaf and falls back to counting its own actions. The thresholds in `_earScore`
+and `_calculateSessionReward` are a first guess, written without hearing a set:
+tune them by ear.
+
+## What a set is worth
+
+`_calculateSessionReward(heard)`: the shape of the set (states visited), what
+it sounded like (above) and how its own plans scored. Length is not part of it.
+Under two minutes a set is not judged: it counts, nothing it did moves a weight.
+
+After a set, whoever listened can say "more of this" or "not this" on the page
+(`n0body.rateLastSet(1 | -1)`, once per set, until the next play). It moves the
+scale, the tempo for that mood, the waveform and every groove and phrase the
+set used, harder than the automatic reward, and shows next to the set in the
+mind's next prompts. `getStatus().canRate` tells the page when to offer it.
+
+Knowledge is saved once a minute while playing, and a tab closed mid-set still
+closes the set (`_finishSession(true)` on pagehide: learned, counted, marked
+interrupted, no reflection).
+
 ## Repository Structure
 
 n0body/
@@ -127,7 +170,13 @@ Transitions are probabilistic. Outro only on stop.
 Durations are learnable — `_getStateDuration` uses knowledge to
 adjust preferred duration per state with experience.
 
-## Session Supervisor (session-supervisor.js)
+## Session Supervisor (session-supervisor.js) — written, not running
+
+Nothing loads src/session-supervisor.js: it is not in dist/n0body.js and the
+page does not include it. Everything in this section describes that file, not
+what happens in a set today. The brain only keeps the hooks listed under
+Integration Points, which stay idle. Repetition and entropy checks, the render
+ladder and the dual-context crossfade do not exist at runtime.
 
 Deterministic JS process that manages session lifecycle. No LLM calls.
 Groq is the creative engine. The supervisor is the process manager.
@@ -198,13 +247,17 @@ No hard time limit — sessions run as long as they're healthy.
 
 n0body communicates with mk-1 via the global `MK1` object:
 
-- `MK1.drums.hit(pad)` — pads 1–8
-- `MK1.synth.play(note, duration)` — note string like 'C3', duration in seconds
+- `MK1.drums.hit(pad, velocity)` — pads 1–8, velocity 0–1 optional
+- `MK1.synth.play(note, duration)` — note string like 'C3', duration in seconds. mk-1 only knows sharps: every note goes through `mk1Note()` ('Eb3' → 'D#3'). Before that, the flats of the minor scales were dropped in silence
 - `MK1.synth.setWaveform(type)` — sine, square, saw, triangle, pulse, noise, string, voice, vocoder
 - `MK1.synth.setAttack(v)` / `.setRelease(v)` — 0–1
 - `MK1.synth.stop()`
 - `MK1.sequencer.start()` / `.stop()` / `.isPlaying()`
 - `MK1.sequencer.setStep(track, step, active)` — tracks 1–8, steps 1–16
+- `MK1.sequencer.setAccent(track, step, true)` — the X of a pattern the mind writes
+- `MK1.sequencer.setNote(step, note)` — the keys row: the mind's looped melody (`setKeysPattern`)
+- `MK1.sequencer.setSwing(0–1)` — back to 0 when a set ends
+- `MK1.master.listen(fn)` — see Listening
 - `MK1.sequencer.clearAll()`
 - `MK1.fx.setReverb(v)` / `.setDelay(v)` / `.setFilter(v)` / `.setDistortion(v)` / `.setChorus(v)` / `.setCrush(v)` — all 0–1
 - `MK1.tempo.setBPM(bpm)` — 70–140
@@ -322,7 +375,9 @@ own experience. After 50, calibration is very slow — taste is stable.
   bestDecisions: [{state, mood, monologue, reward}],
   reflections: [{sessionReward, reflection, timestamp}],
   evolvedGuidelines: ["rule1", "rule2", ...],
+  savedPatterns: { [name]: {drumPattern, fx, bpm, waveform, rating, timesUsed} },
 }
+sessionHistory entries also carry: heard, rating (1 | -1), interrupted, mind, seed
 ```
 
 ### Experience Levels
@@ -362,6 +417,19 @@ The user prompt evolves with experience:
 - **Evolved guidelines** (SCOPE-inspired): specific principles Groq synthesizes
   from execution traces. Maximum 7, consolidated each session.
 
+### What the mind can do
+
+High level: setMood, setEnergy, prepareTransition, triggerMoment.
+Hands on mk-1: setBPM (70–140), setDrumPattern (16 steps per track, X accent,
+x hit; a shorter figure repeats to fill the bar; tracks left out keep playing),
+setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
+eighth notes), changeWaveform, setSynthEnvelope, changeScale (any scale in
+SCALES), setFX. Memory: savePattern, recallPattern, ratePattern.
+
+The request asks for `response_format: json_object` and 1024 tokens. An action
+that throws costs that action, never the tick. The system prompt is built from
+CONFIG and SCALES, so its limits are the code's limits.
+
 ### Reward Feedback
 
 Each consultation scores the PREVIOUS decision's outcome.
@@ -376,12 +444,12 @@ Groq sees: `[3:00] buildup/dark [score: 1.5 ★★] → "layers building..."`.
 - Tempo changes: bar boundary only
 - All scheduling via AudioContext.currentTime
 - Schedule writes 100–200ms ahead: currentTime + 0.1
-- Communication with mk-1: MK1 global API, never polling
+- Communication with mk-1: MK1 global API, never polling. Listening is pushed by mk-1 (`MK1.master.listen`), not polled
 - Pattern changes quantized to bar boundary
 
 ## What Not To Do
 
-- Do not archive session content
+- Do not archive session content. The decision log keeps decisions and measurements, never audio
 - Do not add recording or export
 - Do not make n0body explain itself
 - Do not add onboarding or instructions
@@ -395,9 +463,17 @@ Groq sees: `[3:00] buildup/dark [score: 1.5 ★★] → "layers building..."`.
 - IDENTITY.md — who n0body is, what it plays toward
 - mk1-instrument-model.md — perceptual + parameter model of mk-1
 - behavioral-patterns.md — playing strategies
-- session-manifest.json — handoff state between sessions (runtime data in localStorage)
-- tried-rejected.json — patterns/progressions/transitions that didn't work (runtime data in localStorage)
-- decision-log.jsonl — append-only record of artistic decisions with rationale (runtime data in localStorage)
+- session-manifest.json — handoff state between sessions (runtime: localStorage `n0body_session_manifest`)
+- tried-rejected.json — schema only; at runtime the rejected grooves and phrases live in `n0body_knowledge`
+- decision-log.jsonl — schema; at runtime `n0body_decision_log`, the last 300 entries: each plan (state, actions, what was heard before it, the score of the plan before), each set (reward, what it sounded like, with or without the mind, the seed) and each rating. Read it with `n0body.getDecisionLog()`
+
+## Comparing sets
+
+`n0body.seed(7)` (console, inside mk-1's frame) makes every choice of habit
+repeatable: two sets with the same seed and no key are the same set, call for
+call. `n0body.seed(null)` goes back to chance. The mind runs at temperature 0.9
+and is never repeatable; the seed and `mind: true/false` are stored with each
+set so sets with and without it can be told apart in the history and the log.
 
 ## Collaborators
 

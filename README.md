@@ -99,7 +99,15 @@ n0body learns across sessions like a musician developing their style:
 
 ### LLM direction (Groq)
 
-Every 3 minutes, an LLM (Llama 3.3 70B via Groq) evaluates the session and creates a multi-minute plan: state transitions, energy levels, drum patterns, synth phrases, FX changes, BPM adjustments. The LLM doesn't write code — it plays the instrument through n0body's director interface.
+Every 2–5 minutes, an LLM (Llama 3.3 70B via Groq) evaluates the session and creates a multi-minute plan: state transitions, energy levels, drum patterns with accents, swing, a looped melody on the sequencer, synth phrases, FX changes, BPM adjustments. The LLM doesn't write code — it plays the instrument through n0body's director interface. While a pattern it wrote is playing, the rest of n0body leaves the sequencer alone.
+
+### Listening
+
+n0body hears mk-1's output while it plays: level, low end, air, the space between hits and whether the hits fall on the grid of the tempo. That goes into every plan and into what a set is worth. Nothing is recorded: numbers, twice a second, then gone.
+
+### Your word
+
+When a set ends the page offers two words: **more of this** and **not this**. One click. It weighs more than anything n0body measures on its own, and it's the fastest way to teach it.
 
 ## Controls
 
@@ -114,6 +122,9 @@ From the console, inside mk-1's frame:
 n0body.start()
 n0body.stop()
 n0body.getStatus()
+n0body.rateLastSet(1)     // or -1, once per set
+n0body.seed(7)            // repeatable choices without a key · seed(null) to undo
+n0body.getDecisionLog()   // plans, sets and ratings: decisions, never sound
 ```
 
 ## Status display
