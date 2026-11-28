@@ -270,6 +270,9 @@ n0body communicates with mk-1 via the global `MK1` object:
 - `MK1.looper.capture(slot, bars)` → Promise, `.play(slot, time)`, `.stop(slot, time)`, `.playSlice(slot, offset, duration, time, rate, level)`, `.clear(slot)` — see The looper
 - `MK1.sequencer.clearAll()`
 - `MK1.fx.setReverb(v)` / `.setDelay(v)` / `.setFilter(v)` / `.setDistortion(v)` / `.setChorus(v)` / `.setCrush(v)` — all 0–1
+- `MK1.fx.setDuck(v)` / `.setMove(v)` — 0–1: the keys stepping back under the kick; a slow swing of every note's filter
+- `MK1.synth.setGlide(v)` / `.setResonance(v)` / `.setOpen(v)` — 0–1: how the keys sound (0, 0.13 and 0.5 are the plain sound)
+- `MK1.drums.setTune(pad, semitones)` / `.setDecay(pad, 0.2–1)` — a pad's pitch and length, changed while it plays
 - `MK1.tempo.setBPM(bpm)` — 70–140
 - `MK1.master.setVolume(v)` — 0–1
 - `MK1.utils.getHealth()` — returns { activeDrumVoices, activeSynthVoices, contextState, healthy }
@@ -563,7 +566,8 @@ x hit; a shorter figure repeats to fill the bar; tracks left out keep playing;
 a track can be `"E(3,8)"` or `"E(5,16,2)"`, a euclidean rhythm),
 setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
 eighth notes), playMotif, changeWaveform, setSynthEnvelope, changeScale (any scale in
-SCALES), setFX, captureLoop, playLoop, stopLoop, chopLoop. Memory: savePattern,
+SCALES), setFX (with duck and move), setKeys (glide, resonance, open),
+tuneDrums (a pad's pitch and length), captureLoop, playLoop, stopLoop, chopLoop. Memory: savePattern,
 recallPattern, ratePattern.
 
 Keyboard vocabulary, given to the mind and not imposed on habit (Nicolás,
@@ -579,7 +583,16 @@ Keyboard vocabulary, given to the mind and not imposed on habit (Nicolás,
 - Its prompt lists what keyboard players do over a beat (few notes, a motif
   held, one note changed, chords under a hook, one sound per part, silence)
   as things to use or not.
-Habit plays as before. What the mind plays enters phrase memory like any
+- Two more paragraphs of the same kind, from what was read on 2026-11-28:
+  what makes a plain synth sound alive (slow movement of the tone, a little
+  resonance, glide, distortion that only breaks up at the loudest point) and
+  how people who improvise long sets pace them (one idea far longer than the
+  player feels like, the familiar before the extreme, taking out as a move).
+Habit plays as before, except that duck and move are two more of mk-1's knobs
+and enter the fx loop with the other six (ranges per state in `stateConfig`,
+15% toward a target every 45–90 s; they start at rest). Glide, resonance, open
+and the tuning of the pads are the mind's only. When a set ends all of them go
+back to how a person finds the instrument. What the mind plays enters phrase memory like any
 phrase, so habit may later recall one of its motifs, chords included.
 
 The request asks for `response_format: json_object` and 2048 tokens. An action
