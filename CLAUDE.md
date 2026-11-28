@@ -353,9 +353,13 @@ own experience. After 50, calibration is very slow — taste is stable.
 
 ### Knowledge Structure (localStorage)
 
+Version 4.0 starts from zero: knowledge stored by any earlier version is dropped on load, with its
+decision log and manifest. Within 4.0, fields added later are filled from the defaults and nothing
+learned is touched.
+
 ```
 {
-  sessionsPlayed, totalPlayTime, version: '3.2',
+  sessionsPlayed, totalPlayTime, version: '4.0',
   bpm: { dark: {preferred, variance, history}, ... },
   scales: { cMinor: {weight, sessions}, ... },
   stateDurations: { intro: {preferred, variance, min, max}, ... },

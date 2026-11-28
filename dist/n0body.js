@@ -1,5 +1,5 @@
 /**
- * n0body v3.2 — fully learnable, unlimited sessions
+ * n0body v4.0 — fully learnable, unlimited sessions
  * the first non-human performer of Playground
  *
  * Loaded by play·ground's n0body page into mk-1's frame. From the console there:
@@ -96,7 +96,7 @@
                 var knowledge = JSON.parse(data);
                 // Migrate old knowledge structure
                 knowledge = migrateKnowledge(knowledge);
-                // Knowledge saved by an earlier build of 3.2 lacks whatever was added since (grooves,
+                // Knowledge saved by an earlier build of this version lacks whatever was added since (grooves,
                 // phrases, the reward model): fill what is missing, touch nothing that is there
                 fillMissing(knowledge, initKnowledge(), 2);
                 console.log('n0body: knowledge loaded (' + knowledge.sessionsPlayed + ' sessions)');
@@ -120,63 +120,18 @@
         }
     }
 
-    // Migrate old knowledge to new structure — only runs on version mismatch
+    // 4.0 starts from zero: it hears itself, its sets are scored by what they sounded like and by the
+    // listener's word. What earlier versions learned was scored by how long a set lasted, so it is not carried over
+    var KNOWLEDGE_VERSION = '4.0';
     function migrateKnowledge(old) {
-        // Already current version — return as-is, no data loss
-        if (old.version === '3.2') {
-            return old;
-        }
-
-        // Old format (pre-3.2) — migrate once
+        if (old && old.version === KNOWLEDGE_VERSION) return old;
+        try {
+            localStorage.removeItem(LOG_KEY);
+            localStorage.removeItem(MANIFEST_KEY);
+        } catch (e) { /* nothing stored */ }
+        console.log('n0body: knowledge from ' + ((old && old.version) || 'an earlier version') + ' left behind — starting from zero');
         var fresh = initKnowledge();
-        // Preserve basic stats
-        fresh.sessionsPlayed = old.sessionsPlayed || 0;
-        fresh.totalPlayTime = old.totalPlayTime || 0;
-        // Preserve compatible structures
-        if (old.transitionSuccess) fresh.transitionSuccess = old.transitionSuccess;
-        if (old.transitions) fresh.transitionSuccess = old.transitions;
-        if (old.combos) fresh.combos = old.combos;
-        if (old.notes) fresh.notes = old.notes;
-        if (old.drums) fresh.drums = old.drums;
-        // Migrate FX if exists with new structure
-        if (old.fx && old.fx.intro && old.fx.intro.reverb && typeof old.fx.intro.reverb === 'object') {
-            fresh.fx = old.fx;
-        }
-        // Preserve new-format fields if they exist
-        if (old.synth) fresh.synth = old.synth;
-        if (old.stateDurations) fresh.stateDurations = old.stateDurations;
-        if (old.energy) fresh.energy = old.energy;
-        if (old.sessionHistory) fresh.sessionHistory = old.sessionHistory;
-        if (old.savedPatterns) fresh.savedPatterns = old.savedPatterns;
-        if (old.bpmChanges) fresh.bpmChanges = old.bpmChanges;
-        if (old.scaleChanges) fresh.scaleChanges = old.scaleChanges;
-        if (old.scales) fresh.scales = old.scales;
-        if (old.bpm) fresh.bpm = old.bpm;
-        if (old.grooveMemory) fresh.grooveMemory = old.grooveMemory;
-        if (old.grooveRejected) fresh.grooveRejected = old.grooveRejected;
-        if (old.phraseMemory) fresh.phraseMemory = old.phraseMemory;
-        if (old.phraseRejected) fresh.phraseRejected = old.phraseRejected;
-        if (old.rewardModel) fresh.rewardModel = old.rewardModel;
-        if (old.bestDecisions) fresh.bestDecisions = old.bestDecisions;
-        if (old.reflections) fresh.reflections = old.reflections;
-        if (old.evolvedGuidelines) fresh.evolvedGuidelines = old.evolvedGuidelines;
-        // Migrate old BPM preferences format
-        if (old.bpmPreference && !old.bpm) {
-            for (var mood in old.bpmPreference) {
-                if (fresh.bpm[mood]) {
-                    fresh.bpm[mood].preferred = old.bpmPreference[mood].preferred || fresh.bpm[mood].preferred;
-                    fresh.bpm[mood].variance = old.bpmPreference[mood].variance || fresh.bpm[mood].variance;
-                }
-            }
-        }
-        // Migrate old scale success format
-        if (old.scaleSuccess && !old.scales) {
-            for (var scale in old.scaleSuccess) {
-                if (fresh.scales[scale]) {
-                    fresh.scales[scale].weight = old.scaleSuccess[scale].avgScore || 1.0;
-                }
-            }
-        }
+        saveKnowledge(fresh);
         return fresh;
     }
 
@@ -229,7 +184,7 @@
             // Meta
             sessionsPlayed: 0,
             totalPlayTime: 0,
-            version: '3.2',
+            version: KNOWLEDGE_VERSION,
 
             // BPM (learnable per mood)
             bpm: {
@@ -470,7 +425,7 @@
         aPhrygian: ['cMinor', 'dMinor'],
     };
 
-    // ========== CONFIG v3.2 ==========
+    // ========== CONFIG ==========
     var CONFIG = {
         session: { transitionCheckInterval: 10 },
         tempo: { bpm: { min: 70, max: 140 } },
@@ -643,7 +598,7 @@
         return minutes + ':' + String(seconds).padStart(2, '0');
     }
 
-    // ========== N0BODY v3.2 CLASS ==========
+    // ========== N0BODY CLASS ==========
     function N0body() {
         this.config = CONFIG;
         this.scales = SCALES;
@@ -720,7 +675,7 @@
         console.log('n0body: audio system initialized and resumed');
 
         console.log('');
-        console.log('n0body v3.2 is going live...');
+        console.log('n0body v4.0 is going live...');
         console.log('fully learnable - unlimited session');
         console.log('');
 
@@ -4417,7 +4372,7 @@
             }
         });
 
-        console.log('n0body v3.2: loaded (' + window.n0body.knowledge.sessionsPlayed + ' sessions, ' + Math.round(window.n0body.knowledge.totalPlayTime) + ' min)');
+        console.log('n0body v4.0: loaded (' + window.n0body.knowledge.sessionsPlayed + ' sessions, ' + Math.round(window.n0body.knowledge.totalPlayTime) + ' min)');
         console.log('[n0body] Director module ready');
         console.log('[n0body] LLM module ready - call n0bodyLLM.activate(apiKey) to enable');
     }
