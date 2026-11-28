@@ -4,7 +4,7 @@
  *
  * Loaded by play·ground's n0body page into mk-1's frame. From the console there:
  *   n0body.start() · n0body.stop() (graceful outro)
- *   n0body.rateLastSet(1 | -1) — the listener's word on the set that just ended
+ *   when a set ends n0body decides by itself whether it keeps it (the mind, or habit on the score)
  *   n0body.seed(n) — repeatable choices · n0body.getDecisionLog()
  *
  * It listens to mk-1's master (MK1.master.listen) and scores what it hears;
@@ -698,7 +698,8 @@
         this._bootFromManifest();
 
         this._sessionClosed = false;
-        this._lastSet = null;
+        // as it was before this set, in case the set is not worth keeping
+        this._before = JSON.stringify(this.knowledge);
         // what one set measured is not carried into the next
         this._grooveRewards = [];
         this._phraseRewardsSession = [];
@@ -708,6 +709,8 @@
         this._sessionPatterns = [];
         this._llmHoldUntil = 0;
         this._keysRowActive = false;
+        this._habitKeysOn = false;
+        this._phraseShown = 0;
         this._checkpointCounter = 0;
         this._startListening();
 
@@ -763,6 +766,7 @@
         if (this.director) this.director.pendingDirectives = [];
         this._llmHoldUntil = 0;
         this._clearKeysRow();
+        this._clearHabitKeys();
 
         this._transitionTo('outro');
 
@@ -832,8 +836,6 @@
         var judged = sessionReward !== null;
         console.log('n0body: session reward = ' + (judged ? sessionReward.toFixed(2) : 'too short to judge'));
 
-        this._rememberLastSet();
-
         if (judged) {
             // LEARN FROM SESSION
             this._learnBPM(sessionReward);
@@ -863,8 +865,6 @@
             this._learnBPMChanges(sessionReward);
             this._learnScaleChanges(sessionReward);
 
-            // The reflection is a network call: not while the page is leaving
-            if (!interrupted) this._requestReflection(sessionReward, heard);
         }
 
         // Update meta stats
@@ -912,6 +912,18 @@
         });
 
         this._stopListeningNow();
+
+        // The verdict. With the mind awake and time to ask, the mind gives it (with its reflection);
+        // otherwise habit does, on the one number it has
+        var askMind = judged && !interrupted && this.llm && this.llm.enabled && this.llm.apiKey &&
+            this.llm.sessionMemory && this.llm.sessionMemory.length >= 2;
+        if (!judged) {
+            this._decide(false, 'too short to judge', 'habit');
+        } else if (askMind) {
+            this._requestReflection(sessionReward, heard);
+        } else {
+            this._decide(sessionReward >= 0, 'score ' + sessionReward.toFixed(2), 'habit');
+        }
 
         console.log('n0body: session ended (' + formatTimeHMS(elapsed) + ')');
         console.log('n0body: transitions=' + this.stats.stateTransitions + ' drums=' + this.stats.drumsPlayed + ' synth=' + this.stats.synthNotesPlayed);
@@ -1645,11 +1657,10 @@
     // End-of-session reflection + guideline synthesis (SCOPE-inspired)
     // Two outputs: (1) reflection for self-awareness, (2) evolved guidelines for prompt
     N0body.prototype._requestReflection = function(sessionReward, heard) {
-        if (!this.llm || !this.llm.enabled || !this.llm.apiKey) return;
-
         var self = this;
         var sessionMemory = this.llm.sessionMemory || [];
-        if (sessionMemory.length < 2) return;
+        // if the mind can't be reached, habit decides on the score
+        var habitDecides = function() { self._decide(sessionReward >= 0, 'score ' + sessionReward.toFixed(2), 'habit'); };
 
         // Build execution trace summary
         var traces = sessionMemory.map(function(mem) {
@@ -1676,7 +1687,11 @@
             prompt += 'Your current guidelines (from previous sessions):\n- ' + existingGuidelines + '\n\n';
         }
 
+        prompt += 'You decide whether this set enters your memory. If you keep it, the grooves, phrases and preferences it used are reinforced. If you discard it, they go back to what they were before the set; only this reflection and your guidelines remain. Keep what you would play again. Discard what you would not: a set that never found a groove, that stayed flat, that you would be embarrassed to repeat. Be honest rather than kind: most first attempts are not worth keeping.\n\n';
+
         prompt += 'Respond in this EXACT format (no markdown, no backticks):\n' +
+            'VERDICT: keep or discard\n' +
+            'WHY: [one short sentence]\n' +
             'REFLECTION: [2 sentences — what worked, what didn\'t]\n' +
             'GUIDELINES:\n' +
             '- [rule 1: a specific, actionable principle you learned]\n' +
@@ -1699,12 +1714,15 @@
         }).then(function(response) {
             return response.json();
         }).then(function(data) {
-            if (!data.choices || !data.choices[0] || !data.choices[0].message) return;
+            if (!data.choices || !data.choices[0] || !data.choices[0].message || !data.choices[0].message.content) { habitDecides(); return; }
             var text = data.choices[0].message.content.trim();
+
+            var verdict = text.match(/VERDICT:\s*(keep|discard)/i);
+            var whyMatch = text.match(/WHY:\s*(.+)/i);
 
             // Parse reflection
             var reflectionMatch = text.match(/REFLECTION:\s*(.+?)(?=\nGUIDELINES:|$)/s);
-            var reflection = reflectionMatch ? reflectionMatch[1].trim() : text.substring(0, 200);
+            var reflection = reflectionMatch ? reflectionMatch[1].trim() : text.replace(/^(VERDICT|WHY):.*$/gim, '').trim().substring(0, 200);
 
             if (!self.knowledge.reflections) self.knowledge.reflections = [];
             self.knowledge.reflections.push({
@@ -1729,10 +1747,13 @@
                 }
             }
 
-            saveKnowledge(self.knowledge);
             console.log('[n0body] reflection: ' + reflection);
+            // the reflection and guidelines above are already in place: a discard keeps them
+            if (verdict) self._decide(verdict[1].toLowerCase() === 'keep', whyMatch ? whyMatch[1].trim() : '', 'mind');
+            else habitDecides();
         }).catch(function(e) {
             console.warn('[n0body] reflection failed:', e.message || e);
+            habitDecides();
         });
     };
 
@@ -2031,71 +2052,34 @@
         };
     };
 
-    // ========== THE LISTENER'S WORD ==========
-    // After a set, whoever was listening can say "more of this" or "not this". It weighs more than any number above
+    // ========== ITS OWN VERDICT ==========
+    // n0body decides whether a set enters its memory. A discarded set counts as played and leaves its
+    // reason behind; grooves, phrases and preferences go back to what they were before it started
 
-    N0body.prototype._rememberLastSet = function() {
-        var self = this;
-        var grooves = {};
-        (this._grooveRewards || []).forEach(function(e) {
-            grooves[e.context + '::' + self._grooveKey(e.groove)] = { context: e.context, key: self._grooveKey(e.groove) };
-        });
-        var phrases = {};
-        (this._phraseRewardsSession || []).forEach(function(e) {
-            var key = e.notes.map(function(n) { return n.note; }).join('-');
-            phrases[e.context + '::' + key] = { context: e.context, key: key };
-        });
-        this._lastSet = {
-            mood: this.currentMood, scale: this.currentScaleName, bpm: this.currentBPM, waveform: this.currentWaveform,
-            grooves: Object.keys(grooves).map(function(k) { return grooves[k]; }),
-            phrases: Object.keys(phrases).map(function(k) { return phrases[k]; }),
-            rated: false,
-        };
-    };
-
-    N0body.prototype.rateLastSet = function(value) {
-        var last = this._lastSet;
-        if (!last || last.rated || this.isPlaying) return false;
-        var h = value > 0 ? 1 : -1;
+    N0body.prototype._decide = function(keep, why, by) {
         var k = this.knowledge;
-        var lr = getLearningRate(k.sessionsPlayed);
-        var self = this;
-
-        if (k.scales && k.scales[last.scale]) {
-            k.scales[last.scale].weight = clamp(k.scales[last.scale].weight + lr * h * 1.5, 0.3, 3.0);
+        var entry = k.sessionHistory && k.sessionHistory[k.sessionHistory.length - 1];
+        if (!keep && this._before) {
+            var before = JSON.parse(this._before);
+            // what is not undone: that the set happened, and what was understood from it
+            before.sessionsPlayed = k.sessionsPlayed;
+            before.totalPlayTime = k.totalPlayTime;
+            before.sessionHistory = k.sessionHistory;
+            before.reflections = k.reflections;
+            before.evolvedGuidelines = k.evolvedGuidelines;
+            this.knowledge = before;
+            k = before;
+            entry = k.sessionHistory[k.sessionHistory.length - 1];
         }
-        if (k.bpm && k.bpm[last.mood]) {
-            if (h > 0) k.bpm[last.mood].preferred += (last.bpm - k.bpm[last.mood].preferred) * Math.min(1, lr * 1.5);
-            else k.bpm[last.mood].variance = Math.min(20, k.bpm[last.mood].variance * 1.1);
+        this._before = null;
+        if (entry) {
+            entry.kept = !!keep;
+            entry.why = (why || '').substring(0, 160);
+            entry.decidedBy = by;
         }
-        if (k.synth && k.synth.waveforms && k.synth.waveforms[last.waveform] !== undefined) {
-            k.synth.waveforms[last.waveform] = clamp(k.synth.waveforms[last.waveform] + lr * h, 0.3, 3.0);
-        }
-        last.grooves.forEach(function(g) {
-            (k.grooveMemory[g.context] || []).forEach(function(entry) {
-                if (self._grooveKey(entry.pattern) !== g.key) return;
-                entry.reward = clamp(entry.reward + 0.6 * h, -1, 3);
-                if (h < 0 && entry.reward < -0.3) {
-                    if (!k.grooveRejected) k.grooveRejected = [];
-                    if (k.grooveRejected.indexOf(g.key) === -1) k.grooveRejected.push(g.key);
-                }
-            });
-        });
-        last.phrases.forEach(function(ph) {
-            (k.phraseMemory[ph.context] || []).forEach(function(entry) {
-                var key = entry.notes.map(function(n) { return n.note; }).join('-');
-                if (key !== ph.key) return;
-                entry.reward = clamp(entry.reward + 0.6 * h, -1, 3);
-            });
-        });
-        var history = k.sessionHistory;
-        if (history && history.length) history[history.length - 1].rating = h;
-
-        last.rated = true;
         saveKnowledge(k);
-        logDecision({ kind: 'rating', set: k.sessionsPlayed, rating: h });
-        console.log('n0body: the last set was rated ' + (h > 0 ? 'more of this' : 'not this'));
-        return true;
+        logDecision({ kind: 'verdict', set: k.sessionsPlayed, kept: !!keep, why: entry ? entry.why : '', by: by });
+        console.log('n0body: ' + (keep ? 'keeps' : 'discards') + ' this set' + (why ? ' — ' + why : '') + ' (' + by + ')');
     };
 
     N0body.prototype.seed = function(n) {
@@ -2277,6 +2261,7 @@
         // Reset phrase on state change — new state, new musical idea
         this._currentPhrase = null;
         this._phraseRepeats = 0;
+        if (!(this._keysRowActive && this._mindHolds())) this._clearHabitKeys();
 
         // The mind wrote the pattern that is playing: the state changes, its pattern stays until its next plan
         var held = this._mindHolds() && newState !== 'outro';
@@ -2545,14 +2530,133 @@
             return;
         }
 
-        // For buildup/peak/breakdown: play phrases, not single notes
-        // Generate or repeat a phrase
+        // For buildup/peak/breakdown: phrases, not single notes.
+        // On mk-1's keys row the phrase runs on the sequencer's clock, with the drums and their swing.
+        // This timer only wakes once a bar to decide; it is never the clock of a note
+        if (MK1.sequencer.setNote && MK1.sequencer.isPlaying()) {
+            this._phraseBar();
+            this.synthTimer = setTimeout(function() { self._scheduleSynth(); }, barMs);
+            return;
+        }
+
+        // No keys row to write on (an older mk-1): the old way, on a timer of its own
         if (!this._currentPhrase || this._phraseRepeats >= this._phraseMaxRepeats) {
             this._generatePhrase();
         }
 
         // Play the next note in the current phrase
         this._playPhraseNote();
+    };
+
+    // One bar of a phrase on the keys row: place it when it is new, score it, move on when it has had its bars
+    N0body.prototype._phraseBar = function() {
+        if (!this._currentPhrase || this._phraseRepeats >= this._phraseMaxRepeats) {
+            this._generatePhrase();
+            this._phraseBars = 0;
+            // a phrase of the mind's (playSynthPhrase) is played once by its own call, not looped here
+            this._placePhrase();
+            return;
+        }
+        this._phraseBars = (this._phraseBars || 0) + 1;
+
+        // in a buildup the phrase arrives in pieces: a new note joins every two bars
+        if (this._habitKeysOn && this.currentState === 'buildup' && this._phraseShown < this._currentPhrase.length && this._phraseBars % 2 === 0) {
+            this._placePhrase(this._phraseShown + 1);
+        }
+
+        if (this._habitKeysOn) {
+            var shown = this._phraseShown || 0;
+            this.stats.synthNotesPlayed += shown;
+            for (var i = 0; i < shown; i++) {
+                this._learn({ type: 'synth', note: this._currentPhrase[i].note });
+            }
+            this._trackEnergy('synth');
+            this._trackAction({ type: 'synth', note: this._currentPhrase[0].note });
+        }
+
+        // a bar of the phrase is one repetition: score it like before
+        this._phraseRepeats++;
+        if (this._phraseContext && this._habitKeysOn) {
+            var recentActions = this.shortTermMemory.getRecent(10);
+            var reward = evaluateReward(recentActions, this.currentState, this.knowledge.rewardModel);
+            var heard = this._earScore(this.currentState);
+            if (heard !== null) reward = 0.5 * reward + 0.5 * heard;
+            if (!this._phraseRewardsSession) this._phraseRewardsSession = [];
+            this._phraseRewardsSession.push({ notes: this._currentPhrase, context: this._phraseContext, reward: reward });
+        }
+    };
+
+    // Where the notes of a phrase fall in the bar is decided against the kick that is playing:
+    // between the kicks (groove), on them (weight), or answering them a step late
+    N0body.prototype._placePhrase = function(howMany) {
+        var phrase = this._currentPhrase;
+        if (!phrase || !MK1.sequencer.setNote) return;
+        var presence = (this._synthPresenceModifier === undefined ? 1.0 : this._synthPresenceModifier) * (this._supervisorPolyphonyScale || 1.0);
+        if (presence < 1 && rng() > presence) {
+            // the mind asked for less synth: this phrase sits out
+            this._clearHabitKeys();
+            this._phraseShown = 0;
+            return;
+        }
+
+        if (howMany === undefined) {
+            howMany = this.currentState === 'buildup' ? Math.max(1, Math.ceil(phrase.length * 0.5)) : phrase.length;
+            this._phraseSteps = this._chooseKeySteps(phrase.length);
+        }
+        howMany = Math.min(howMany, phrase.length);
+        var steps = this._phraseSteps;
+        var sixteenth = 60 / (this.currentBPM || 120) / 4;
+
+        for (var clear = 1; clear <= 16; clear++) MK1.sequencer.setNote(clear, null);
+        for (var i = 0; i < howMany; i++) {
+            var next = i + 1 < steps.length ? steps[i + 1] : steps[0] + 16;
+            // as long as it was written, but never over the next note of the phrase
+            var length = clamp(Math.round(phrase[i].duration / sixteenth), 1, Math.max(1, next - steps[i]));
+            MK1.sequencer.setNote(steps[i] + 1, mk1Note(phrase[i].note), length);
+        }
+        this._habitKeysOn = true;
+        this._phraseShown = howMany;
+    };
+
+    N0body.prototype._chooseKeySteps = function(count) {
+        var kick = [];
+        for (var s = 0; s < 16; s++) {
+            if (MK1.sequencer.getStep && MK1.sequencer.getStep(1, s + 1)) kick.push(s);
+        }
+        var onKick = kick.length ? kick : [0, 4, 8, 12];
+        var pool;
+        var feel = rng();
+        if (this.currentState === 'breakdown') {
+            // the synth leads: wide, on the beats and the eighths
+            pool = [0, 2, 4, 6, 8, 10, 12, 14];
+        } else if (feel < 0.5) {
+            // between the kicks: the eighths the kick leaves free
+            pool = [2, 6, 10, 14, 3, 7, 11, 15].filter(function(step) { return onKick.indexOf(step) === -1; });
+        } else if (feel < 0.8) {
+            // with the kicks
+            pool = onKick.slice();
+        } else {
+            // answering: a step or three after each kick
+            pool = [];
+            onKick.forEach(function(k) { pool.push((k + 1) % 16); pool.push((k + 3) % 16); });
+        }
+        var unique = pool.filter(function(step, index) { return pool.indexOf(step) === index; });
+        // not enough places of that kind in this bar: fill from the eighths
+        [0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15].forEach(function(step) {
+            if (unique.length < count && unique.indexOf(step) === -1) unique.push(step);
+        });
+        var chosen = [];
+        while (chosen.length < count && unique.length) {
+            chosen.push(unique.splice(Math.floor(rng() * unique.length), 1)[0]);
+        }
+        return chosen.sort(function(a, b) { return a - b; });
+    };
+
+    N0body.prototype._clearHabitKeys = function() {
+        if (!this._habitKeysOn) return;
+        this._habitKeysOn = false;
+        if (typeof MK1 === 'undefined' || !MK1.sequencer.setNote) return;
+        for (var step = 1; step <= 16; step++) MK1.sequencer.setNote(step, null);
     };
 
     // Generate a new 2-4 note phrase that repeats for 4-16 bars
@@ -3146,7 +3250,6 @@
             stats: this.stats,
             bpmChanges: this.bpmChangesThisSession || 0,
             scaleChanges: this.scaleChangesThisSession || 0,
-            canRate: !!(this._lastSet && !this._lastSet.rated && !this.isPlaying),
             hearing: !!this._stopListening,
             experience: { sessions: this.knowledge.sessionsPlayed, totalMinutes: Math.round(this.knowledge.totalPlayTime), level: getLevel(this.knowledge.sessionsPlayed) }
         };
@@ -3444,6 +3547,7 @@
                     self._phraseIndex = 0;
                     self._phraseRepeats = 0;
                     self._phraseMaxRepeats = 1; // Grok's phrases play once, then get scored
+                    self._clearHabitKeys();
 
                     return true;
                 },
@@ -3508,6 +3612,7 @@
                     } else {
                         return false;
                     }
+                    self._habitKeysOn = false;
                     var placed = 0;
                     for (var st = 0; st < 16; st++) {
                         var name = typeof notes[st] === 'string' ? mk1Note(notes[st]) : null;
@@ -3819,7 +3924,7 @@
                 '- ratePattern: { name: "dark_groove_1", rating: 0.8 } (rate -1 to 1)\n\n' +
                 '## LISTENING\n\n' +
                 'You can hear yourself. Each prompt carries what mk-1\'s output sounded like over the last 8 seconds: level, how much of it is low end and how much is air, how much was dead air and how much space there was between hits, how many hits per bar and how many of them fell on the grid. These are measurements of the sound, not of your intentions. If you asked for a sparse intro and it reads as dense, it was dense.\n' +
-                'Nicolás sometimes says "more of this" or "not this" after a set. That word outweighs every number: you will see it next to your recent sets.\n\n' +
+                'When a set ends you decide whether it enters your memory: keep or discard. Nobody else rates you. You will see your own verdicts next to your recent sets.\n\n' +
                 '## MUSICAL TIPS\n\n' +
                 '**Good drum patterns:**\n' +
                 '- Four on floor: kick "X...x...x...x...", hihat "x.x.x.x.x.x.x.x."\n' +
@@ -4197,7 +4302,7 @@
                             scale: s.scale,
                             mood: s.mood,
                             bpm: s.bpm,
-                            listener: s.rating > 0 ? 'more of this' : s.rating < 0 ? 'not this' : 'said nothing'
+                            verdict: s.kept === false ? 'you discarded it' + (s.why ? ': ' + s.why : '') : s.kept === true ? 'you kept it' + (s.why ? ': ' + s.why : '') : 'not decided'
                         };
                     });
                     summary.recentSessions = recentSessions;

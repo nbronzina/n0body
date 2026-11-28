@@ -116,11 +116,17 @@ tune them by ear.
 it sounded like (above) and how its own plans scored. Length is not part of it.
 Under two minutes a set is not judged: it counts, nothing it did moves a weight.
 
-After a set, whoever listened can say "more of this" or "not this" on the page
-(`n0body.rateLastSet(1 | -1)`, once per set, until the next play). It moves the
-scale, the tempo for that mood, the waveform and every groove and phrase the
-set used, harder than the automatic reward, and shows next to the set in the
-mind's next prompts. `getStatus().canRate` tells the page when to offer it.
+n0body decides by itself whether a set enters its memory (`_decide`). Nobody
+rates it: the page's "more of this / not this" lasted one afternoon and was
+removed at Nicolás's call — director and musician are the same one.
+- With the mind awake, the end-of-set reflection also returns `VERDICT: keep |
+  discard` and a reason. Without it (no key, a failed call, a tab closed
+  mid-set) habit decides on the score: kept if it is not negative.
+- A discarded set counts as played and stays in the history with its reason,
+  and its reflection and guidelines remain. Everything else — grooves, phrases,
+  scales, tempo, the reward model — goes back to the copy taken at start().
+- The mind sees its own verdicts next to its recent sets. It can discard a
+  set; it can never erase its memory.
 
 Knowledge is saved once a minute while playing, and a tab closed mid-set still
 closes the set (`_finishSession(true)` on pagehide: learned, counted, marked
@@ -255,7 +261,7 @@ n0body communicates with mk-1 via the global `MK1` object:
 - `MK1.sequencer.start()` / `.stop()` / `.isPlaying()`
 - `MK1.sequencer.setStep(track, step, active)` — tracks 1–8, steps 1–16
 - `MK1.sequencer.setAccent(track, step, true)` — the X of a pattern the mind writes
-- `MK1.sequencer.setNote(step, note)` — the keys row: the mind's looped melody (`setKeysPattern`)
+- `MK1.sequencer.setNote(step, note, steps)` — the keys row: habit's phrases and the mind's looped melody; steps = how long the note is held
 - `MK1.sequencer.setSwing(0–1)` — back to 0 when a set ends
 - `MK1.master.listen(fn)` — see Listening
 - `MK1.sequencer.clearAll()`
@@ -310,15 +316,29 @@ Like a real arrangement: ~50% of the set has melody, ~50% is drums only.
 
 ### Phrase System
 
-Generate a 2–4 note phrase using stepwise motion. Repeat for 4–16 bars.
+Generate a 2–4 note phrase using stepwise motion. Repeat for 2–8 bars.
 Then generate a new phrase. Like melodic techno: 1-bar melody in loop.
 
-### Beat-Quantized Timing
+### One clock
 
-Synth notes land on beat subdivisions, not a random timer:
-- 50% offbeat (Kaytranada groove — between kicks)
-- 30% on-beat (Massive Attack weight — with kicks)
-- 20% erratic (Burial handmade timing — random offset)
+In buildup, peak and breakdown the phrase is written on mk-1's keys row
+(`_placePhrase`), so it runs on the sequencer's scheduler with the drums and
+their swing. Before, the notes were fired from a timer of n0body's own, with
+±50 ms of humanizing and a random offset: keys and patterns drifted apart.
+The timer still wakes once a bar, only to decide (`_phraseBar`).
+
+Where the notes fall is chosen against the kick that is playing
+(`_chooseKeySteps`):
+- 50% between the kicks (Kaytranada groove)
+- 30% on the kicks (Massive Attack weight)
+- 20% answering, a step or three after each kick (Burial)
+- breakdown: wide, on beats and eighths — the synth leads
+
+Each note is held as long as it was written, never over the next one. In a
+buildup the phrase arrives in pieces, a note every two bars. The long notes of
+intro and outro stay free, off the grid: there the floating is the texture.
+A keys row written by the mind (`setKeysPattern`) replaces habit's until the
+mind's hold ends. Without `setNote` (an older mk-1) the old timer path plays.
 
 ### Phrase Learning
 
@@ -381,7 +401,7 @@ learned is touched.
   evolvedGuidelines: ["rule1", "rule2", ...],
   savedPatterns: { [name]: {drumPattern, fx, bpm, waveform, rating, timesUsed} },
 }
-sessionHistory entries also carry: heard, rating (1 | -1), interrupted, mind, seed
+sessionHistory entries also carry: heard, kept, why, decidedBy (mind | habit), interrupted, mind, seed
 ```
 
 ### Experience Levels
@@ -436,7 +456,7 @@ setSwing, setKeysPattern, hitDrum (with velocity), playSynthPhrase (once, on
 eighth notes), changeWaveform, setSynthEnvelope, changeScale (any scale in
 SCALES), setFX. Memory: savePattern, recallPattern, ratePattern.
 
-The request asks for `response_format: json_object` and 1024 tokens. An action
+The request asks for `response_format: json_object` and 2048 tokens. An action
 that throws costs that action, never the tick. The system prompt is built from
 CONFIG and SCALES, so its limits are the code's limits.
 
@@ -475,7 +495,7 @@ Groq sees: `[3:00] buildup/dark [score: 1.5 ★★] → "layers building..."`.
 - behavioral-patterns.md — playing strategies
 - session-manifest.json — handoff state between sessions (runtime: localStorage `n0body_session_manifest`)
 - tried-rejected.json — schema only; at runtime the rejected grooves and phrases live in `n0body_knowledge`
-- decision-log.jsonl — schema; at runtime `n0body_decision_log`, the last 300 entries: each plan (state, actions, what was heard before it, the score of the plan before), each set (reward, what it sounded like, with or without the mind, the seed) and each rating. Read it with `n0body.getDecisionLog()`
+- decision-log.jsonl — schema; at runtime `n0body_decision_log`, the last 300 entries: each plan (state, actions, what was heard before it, the score of the plan before), each set (reward, what it sounded like, with or without the mind, the seed) and each verdict. Read it with `n0body.getDecisionLog()`
 
 ## Comparing sets
 
