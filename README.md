@@ -105,9 +105,13 @@ Every 2–5 minutes, an LLM (gpt-oss-120b via Groq, with fallbacks when Groq ret
 
 n0body hears mk-1's output while it plays: level, low end, air, the space between hits and whether the hits fall on the grid of the tempo. That goes into every plan and into what a set is worth. Nothing is recorded: numbers, twice a second, then gone.
 
-### Your word
+### Its own verdict
 
-When a set ends the page offers two words: **more of this** and **not this**. One click. It weighs more than anything n0body measures on its own, and it's the fastest way to teach it.
+When a set ends n0body decides by itself whether to keep it. A set it lets go still counts as played and leaves its reason behind, but teaches it nothing: grooves, phrases and preferences go back to what they were. Nobody rates it.
+
+### One clock
+
+Its phrases are written on mk-1's sequencer, next to the drums: melody and rhythm run on the same clock and share the swing, and each note is placed against the kick that is playing.
 
 ## Controls
 
@@ -122,9 +126,8 @@ From the console, inside mk-1's frame:
 n0body.start()
 n0body.stop()
 n0body.getStatus()
-n0body.rateLastSet(1)     // or -1, once per set
 n0body.seed(7)            // repeatable choices without a key · seed(null) to undo
-n0body.getDecisionLog()   // plans, sets and ratings: decisions, never sound
+n0body.getDecisionLog()   // plans, sets and verdicts: decisions, never sound
 ```
 
 ## Status display
