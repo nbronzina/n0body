@@ -810,6 +810,7 @@
         this._clockWaits = 0;
         this._phraseOn = false;
         this._outroPlayed = false;
+        this._endedBy = null;
         this._motifOn = false;
         playedNotes.length = 0;
         this._playedThisSet = {};
@@ -856,6 +857,17 @@
         } catch (e) {
             console.warn('[n0body] boot manifest read failed:', e);
         }
+    };
+
+    // The mind asked for the outro: that is the end of the set, and it is its to call. The outro is played and the
+    // set closes, judged like any other. Before, the request only moved the state: the drums emptied and n0body
+    // stayed in an outro that never ended, until someone pressed stop
+    N0body.prototype._endByMind = function() {
+        if (!this.isPlaying || this.isEnding) return false;
+        console.log('[n0body director] ending the set');
+        this._endedBy = 'mind';
+        this.stop();
+        return true;
     };
 
     N0body.prototype.stop = function() {
@@ -1011,6 +1023,7 @@
             interrupted: !!interrupted,
             heard: heard,
             harmony: harmony,
+            endedBy: this._endedBy || 'stop',
             mind: !!(this.llm && this.llm.sessionMemory && this.llm.sessionMemory.length),
             seed: this._seed !== undefined ? this._seed : null,
         });
@@ -1032,7 +1045,7 @@
         logDecision({
             kind: 'set', set: this.knowledge.sessionsPlayed, minutes: Math.round(elapsed / 6000) / 10,
             mood: this.currentMood, scale: this.currentScaleName, bpm: this.currentBPM,
-            reward: sessionReward, heard: heard, interrupted: !!interrupted,
+            reward: sessionReward, heard: heard, interrupted: !!interrupted, endedBy: this._endedBy || 'stop',
             mind: !!(this.llm && this.llm.sessionMemory && this.llm.sessionMemory.length),
             seed: this._seed !== undefined ? this._seed : null,
         });
@@ -3801,6 +3814,7 @@
 
                 prepareTransition: function(targetState) {
                     var validStates = ['intro', 'buildup', 'peak', 'breakdown', 'outro'];
+                    if (targetState === 'outro') return self._endByMind();
                     if (validStates.indexOf(targetState) !== -1) {
                         self._forcedNextState = targetState;
                         console.log('[n0body director] preparing transition to ' + targetState);
@@ -3811,6 +3825,7 @@
 
                 forceTransition: function(targetState) {
                     var validStates = ['intro', 'buildup', 'peak', 'breakdown', 'outro'];
+                    if (targetState === 'outro') return self._endByMind();
                     if (validStates.indexOf(targetState) !== -1 && self.isPlaying) {
                         self._transitionTo(targetState);
                         console.log('[n0body director] forced transition to ' + targetState);
@@ -4576,7 +4591,7 @@
                 '**High-level control:**\n' +
                 '- setMood: "dark" | "neutral" | "bright"\n' +
                 '- setEnergy: 0-100\n' +
-                '- prepareTransition: "buildup" | "peak" | "breakdown" | "outro"\n' +
+                '- prepareTransition: "buildup" | "peak" | "breakdown" | "outro" — outro ends the set: the outro is played and the set is over. Ending is yours to call; nothing ends the set for you except someone pressing stop\n' +
                 '- triggerMoment: "drop" | "breakdown" | "build" | "silence"\n\n' +
                 '**Direct MK-1 control:**\n' +
                 '- setBPM: ' + CONFIG.tempo.bpm.min + '-' + CONFIG.tempo.bpm.max + ' (exact tempo; anything outside is clipped)\n' +
@@ -4983,6 +4998,7 @@
                     var recentSessions = k.sessionHistory.slice(-5).map(function(s) {
                         return {
                             duration: Math.round(s.duration) + 'min',
+                            ended: s.endedBy === 'mind' ? 'you ended it' : 'it was stopped',
                             scale: s.scale,
                             mood: s.mood,
                             bpm: s.bpm,

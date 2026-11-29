@@ -161,7 +161,15 @@ src/ files (except session-supervisor.js) are legacy — do not edit.
 ## State Machine (musical states)
 
 intro → buildup → peak → breakdown → outro
-Transitions are probabilistic. Outro only on stop.
+Transitions are probabilistic. The outro is the end of a set, and it comes two
+ways: someone presses stop, or the mind asks for it (`prepareTransition` or
+`forceTransition` to outro → `_endByMind` → `stop()`): the outro is played, the
+set closes and is judged like any other, and the page goes back to play. Until
+2026-11-29 the mind's request only moved the state: the drums emptied and
+n0body stayed in an outro with no end until someone pressed stop. Habit never
+ends a set. A set the mind ends doesn't take n0body off air: that stays a
+person's call. History entries and the decision log carry `endedBy` (mind |
+stop), and the mind sees it next to its recent sets.
 
 ### State Durations
 
@@ -514,7 +522,7 @@ learned is touched.
   evolvedGuidelines: ["rule1", "rule2", ...],
   savedPatterns: { [name]: {drumPattern, fx, bpm, waveform, rating, timesUsed} },
 }
-sessionHistory entries also carry: heard, harmony, kept, why, decidedBy (mind | habit), interrupted, mind, seed
+sessionHistory entries also carry: heard, harmony, endedBy, kept, why, decidedBy (mind | habit), interrupted, mind, seed
 ```
 
 ### Experience Levels
