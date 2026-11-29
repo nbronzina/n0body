@@ -167,7 +167,11 @@ ways: someone presses stop, or the mind asks for it (`prepareTransition` or
 set closes and is judged like any other, and the page goes back to play. Until
 2026-11-29 the mind's request only moved the state: the drums emptied and
 n0body stayed in an outro with no end until someone pressed stop. Habit never
-ends a set. A set the mind ends doesn't take n0body off air: that stays a
+ends a set. The mind is told what a set is here: a night on the radio, 45 to 90
+minutes (Nicolás, 2026-11-29), the parts gone through more than once, and how
+many minutes in it is. Until then its prompt said "a 10-minute session is a
+story", and it ended its sets at 6 to 10 minutes. It is told, not held: no
+floor, and length is still not in the reward. A set the mind ends doesn't take n0body off air: that stays a
 person's call. History entries and the decision log carry `endedBy` (mind |
 stop), and the mind sees it next to its recent sets.
 

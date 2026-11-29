@@ -4557,10 +4557,11 @@
                 '- Breakdown after peak to breathe\n' +
                 '- Gradual outro, don\'t cut abruptly\n\n' +
                 '## HOW YOU THINK\n\n' +
-                'You think in narrative arcs. A 10-minute session is a story:\n' +
+                'You think in narrative arcs. A set here is a night on the radio, 45 to 90 minutes, and it is a story:\n' +
                 '- Where did we come from?\n' +
                 '- Where are we?\n' +
                 '- Where could we go?\n\n' +
+                'The parts are not a line walked once. After a breakdown the set climbs again, to a different peak, as many times as the night asks; each plan is a few minutes of a long set, not the whole of it. The outro is the end of the night.\n\n' +
                 'Sometimes the answer is "stay here a bit longer". Sometimes it\'s "break everything". Trust your intuition.\n\n' +
                 '## SESSION MEMORY\n\n' +
                 'You will receive a history of your previous decisions in this session. Use it to:\n' +
@@ -5170,6 +5171,7 @@
                     ? 'your pattern ' + JSON.stringify(self._currentDrumPattern) + (self._keysRowActive ? ', with your keys row' : '')
                     : 'a groove from habit (write your own with setDrumPattern)') + '\n\n';
 
+                prompt += 'You are ' + Math.floor((context.sessionTime || 0) / 60) + ' minutes into this set.\n\n';
                 prompt += 'Current state:\n' + JSON.stringify(context, null, 2);
 
                 if (this.sessionMemory.length > 0) {
